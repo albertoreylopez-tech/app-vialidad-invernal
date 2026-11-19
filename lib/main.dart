@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -40,7 +42,7 @@ class PantallaPrincipal extends StatefulWidget {
 }
 
 class _PantallaPrincipalState extends State<PantallaPrincipal> {
-  final GlobalKey _claveInfografia = GlobalKey();
+  final GlobalKey _claveCapturaPagina = GlobalKey();
 
   List<Itinerario> _itinerarios = [];
   String? _itinerarioSeleccionadoId;
@@ -49,6 +51,12 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
   bool _modoOffline = false;
   bool _cargando = false;
   bool _enviandoTelegram = false;
+  String _estadoEnvio = '';
+
+  // Estado temporal para renderizar cada lámina de 2 puntos antes de capturarla
+  List<PrediccionPunto> _puntosLaminaCaptura = [];
+  int _paginaCapturaActual = 1;
+  int _totalPaginasCaptura = 1;
 
   String _telegramToken = '';
   String _telegramChatId = '';
@@ -75,16 +83,27 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     final rawItinerarios = prefs.getString('itinerarios_v1');
     if (rawItinerarios != null) {
       final lista = jsonDecode(rawItinerarios) as List<dynamic>;
-      _itinerarios = lista.map((e) => Itinerario.fromJson(e as Map<String, dynamic>)).toList();
+      _itinerarios = lista
+          .map((e) => Itinerario.fromJson(e as Map<String, dynamic>))
+          .toList();
     } else {
       _itinerarios = [
         Itinerario(
           id: 'ruta_demo_1',
           nombre: 'Tramo Ejemplo (Puerto de Somosierra)',
           puntos: [
-            PuntoRuta(nombre: 'PK 50+000 - Base Conservación', latitud: 40.9912, longitud: -3.6358),
-            PuntoRuta(nombre: 'PK 76+500 - Viaducto Buitrago', latitud: 41.0021, longitud: -3.6214),
-            PuntoRuta(nombre: 'PK 91+200 - Alto de Somosierra', latitud: 41.1325, longitud: -3.5819),
+            PuntoRuta(
+                nombre: 'PK 50+000 - Base Conservación',
+                latitud: 40.9912,
+                longitud: -3.6358),
+            PuntoRuta(
+                nombre: 'PK 76+500 - Viaducto Buitrago',
+                latitud: 41.0021,
+                longitud: -3.6214),
+            PuntoRuta(
+                nombre: 'PK 91+200 - Alto de Somosierra',
+                latitud: 41.1325,
+                longitud: -3.5819),
           ],
         ),
       ];
@@ -124,7 +143,8 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     final cacheHoraKey = 'cache_hora_${actual.id}';
 
     try {
-      final futuros = actual.puntos.map((p) => ServicioClima.obtenerPrediccionPunto(p));
+      final futuros =
+          actual.puntos.map((p) => ServicioClima.obtenerPrediccionPunto(p));
       final resultados = await Future.wait(futuros);
 
       final ahora = DateTime.now();
@@ -132,7 +152,8 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
           '${ahora.day.toString().padLeft(2, '0')}/${ahora.month.toString().padLeft(2, '0')} '
           '${ahora.hour.toString().padLeft(2, '0')}:${ahora.minute.toString().padLeft(2, '0')}';
 
-      await prefs.setString(cacheKey, jsonEncode(resultados.map((r) => r.toJson()).toList()));
+      await prefs.setString(
+          cacheKey, jsonEncode(resultados.map((r) => r.toJson()).toList()));
       await prefs.setString(cacheHoraKey, marcaTiempo);
 
       setState(() {
@@ -148,7 +169,8 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
         final lista = jsonDecode(rawCache) as List<dynamic>;
         setState(() {
           _predicciones = lista
-              .map((item) => PrediccionPunto.fromJson(item as Map<String, dynamic>))
+              .map((item) =>
+                  PrediccionPunto.fromJson(item as Map<String, dynamic>))
               .toList();
           _ultimaActualizacion = horaCache;
           _modoOffline = true;
@@ -157,7 +179,8 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('Sin conexión: mostrando última previsión guardada en caché.'),
+              content: Text(
+                  'Sin conexión: mostrando última previsión guardada en caché.'),
               backgroundColor: Colors.orange,
             ),
           );
@@ -166,31 +189,118 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
         setState(() => _cargando = false);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error al obtener datos: $e'), backgroundColor: Colors.red),
+            SnackBar(
+                content: Text('Error al obtener datos: $e'),
+                backgroundColor: Colors.red),
           );
         }
       }
     }
   }
 
-  String _generarTextoResumen() {
-    final actual = _itinerarioActual;
-    if (actual == null || _predicciones.isEmpty) return '';
+  String _iconoAlerta(NivelAlerta nivel) {
+    switch (nivel) {
+      case NivelAlerta.rojo:
+        return '🔴';
+      case NivelAlerta.naranja:
+        return '🟠';
+      case NivelAlerta.amarillo:
+        return '🟡';
+      case NivelAlerta.verde:
+        return '🟢';
+    }
+  }
 
-    final sb = StringBuffer();
-    sb.writeln('❄️ PARTE VIALIDAD INVERNAL');
-    sb.writeln('🛣️ ${actual.nombre}');
-    sb.writeln('🕒 Emisión: $_ultimaActualizacion\n');
+  List<List<PrediccionPunto>> _dividirEnPares(List<PrediccionPunto> lista) {
+    final List<List<PrediccionPunto>> pares = [];
+    for (int i = 0; i < lista.length; i += 2) {
+      final fin = (i + 2 > lista.length) ? lista.length : i + 2;
+      pares.add(lista.sublist(i, fin));
+    }
+    return pares;
+  }
+
+  List<String> _generarBloquesTexto() {
+    final actual = _itinerarioActual;
+    if (actual == null || _predicciones.isEmpty) return [];
+
+    // Localizar el punto más frío de todo el recorrido para el resumen ejecutivo
+    PrediccionPunto masFrio = _predicciones.first;
+    int rojos = 0;
+    int naranjas = 0;
+    int amarillos = 0;
 
     for (final p in _predicciones) {
-      final icono = p.nivelAlerta == NivelAlerta.rojo
-          ? '🔴'
-          : (p.nivelAlerta == NivelAlerta.amarillo ? '🟡' : '🟢');
-      sb.writeln('$icono ${p.punto.nombre}');
-      sb.writeln('   • Mín: ${p.tempMinMadrugada.toStringAsFixed(1)}°C (${p.horaFechaMin}) | Máx: ${p.tempMaxJornada.toStringAsFixed(1)}°C');
-      sb.writeln('   • Estado: ${p.descripcionMeteoro} | Viento: ${p.rachaVientoMax.round()} km/h');
+      if (p.tempMinMadrugada < masFrio.tempMinMadrugada) {
+        masFrio = p;
+      }
+      if (p.nivelAlerta == NivelAlerta.rojo) rojos++;
+      if (p.nivelAlerta == NivelAlerta.naranja) naranjas++;
+      if (p.nivelAlerta == NivelAlerta.amarillo) amarillos++;
     }
-    return sb.toString();
+
+    final String estadoGlobal;
+    if (rojos > 0) {
+      estadoGlobal =
+          '🔴 ALERTA CRÍTICA ($rojos punto${rojos > 1 ? 's' : ''} en rojo)';
+    } else if (naranjas > 0) {
+      estadoGlobal =
+          '🟠 RIESGO DE HELADA ($naranjas punto${naranjas > 1 ? 's' : ''} bajo cero)';
+    } else if (amarillos > 0) {
+      estadoGlobal =
+          '🟡 PRECAUCIÓN ($amarillos punto${amarillos > 1 ? 's' : ''} entre 0.1 y 2.0 °C)';
+    } else {
+      estadoGlobal = '🟢 Sin alertas de helada ni nieve';
+    }
+
+    const int puntosPorMensaje = 30;
+    final int totalBloques = (_predicciones.length / puntosPorMensaje).ceil();
+    final List<String> bloques = [];
+
+    for (int b = 0; b < totalBloques; b++) {
+      final inicio = b * puntosPorMensaje;
+      final fin = (inicio + puntosPorMensaje > _predicciones.length)
+          ? _predicciones.length
+          : inicio + puntosPorMensaje;
+      final sublista = _predicciones.sublist(inicio, fin);
+
+      final sb = StringBuffer();
+      if (b == 0) {
+        sb.writeln('❄️ PARTE VIALIDAD INVERNAL');
+        sb.writeln(
+            '🛣️ ${actual.nombre} (${_predicciones.length} puntos analizados)');
+        sb.writeln('🕒 Emisión: $_ultimaActualizacion');
+        sb.writeln(
+            '🌡️ Mínima más baja: ${masFrio.tempMinMadrugada.toStringAsFixed(1)} °C en ${masFrio.punto.nombre} (${masFrio.horaFechaMin})');
+        sb.writeln(estadoGlobal);
+        if (totalBloques > 1) {
+          sb.writeln('📄 Parte escrito (1/$totalBloques)');
+        }
+        sb.writeln('');
+      } else {
+        sb.writeln(
+            '❄️ PARTE VIALIDAD INVERNAL — ${actual.nombre} (Continuación ${b + 1}/$totalBloques)\n');
+      }
+
+      for (final p in sublista) {
+        final horaCorta = p.horaFechaMin.contains(' ')
+            ? p.horaFechaMin.split(' ').last
+            : p.horaFechaMin;
+        final precip = p.nieveHoraMinCm > 0
+            ? ' | Nieve: ${p.nieveHoraMinCm} cm'
+            : (p.lluviaHoraMinMm > 0 ? ' | Lluvia: ${p.lluviaHoraMinMm} mm' : '');
+
+        sb.writeln('${_iconoAlerta(p.nivelAlerta)} ${p.punto.nombre}');
+        sb.writeln(
+            '   • Mín: ${p.tempMinMadrugada.toStringAsFixed(1)}°C (${p.horaFechaMin}) | Máx: ${p.tempMaxJornada.toStringAsFixed(1)}°C');
+        sb.writeln(
+            '   • Prev. $horaCorta: ${p.descripcionMeteoro} | Viento: ${p.rachaVientoMin.round()} km/h$precip');
+      }
+
+      bloques.add(sb.toString().trim());
+    }
+
+    return bloques;
   }
 
   Future<void> _capturarYEnviarTelegram() async {
@@ -200,26 +310,54 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     }
     if (_predicciones.isEmpty) return;
 
-    setState(() => _enviandoTelegram = true);
+    final pares = _dividirEnPares(_predicciones);
+    final totalPags = pares.length;
+
+    setState(() {
+      _enviandoTelegram = true;
+      _estadoEnvio = 'Preparando imágenes (1/$totalPags)...';
+    });
 
     try {
-      final boundary =
-          _claveInfografia.currentContext!.findRenderObject() as RenderRepaintBoundary;
-      final ui.Image imagen = await boundary.toImage(pixelRatio: 2.5);
-      final ByteData? byteData = await imagen.toByteData(format: ui.ImageByteFormat.png);
-      final Uint8List pngBytes = byteData!.buffer.asUint8List();
+      final List<Uint8List> imagenesGeneradas = [];
 
-      await ServicioTelegram.enviarParteConInfografia(
+      for (int i = 0; i < totalPags; i++) {
+        setState(() {
+          _puntosLaminaCaptura = pares[i];
+          _paginaCapturaActual = i + 1;
+          _totalPaginasCaptura = totalPags;
+          _estadoEnvio = 'Generando imagen ${i + 1} de $totalPags...';
+        });
+
+        // Esperar a que Flutter dibuje la lámina oculta antes de capturarla
+        await Future.delayed(const Duration(milliseconds: 120));
+        await WidgetsBinding.instance.endOfFrame;
+
+        final boundary = _claveCapturaPagina.currentContext!.findRenderObject()
+            as RenderRepaintBoundary;
+        final ui.Image imagen = await boundary.toImage(pixelRatio: 2.5);
+        final ByteData? byteData =
+            await imagen.toByteData(format: ui.ImageByteFormat.png);
+        imagenesGeneradas.add(byteData!.buffer.asUint8List());
+      }
+
+      final bloquesTexto = _generarBloquesTexto();
+
+      await ServicioTelegram.enviarParteCompleto(
         token: _telegramToken,
         chatId: _telegramChatId,
-        imagenPng: pngBytes,
-        pieDeFoto: _generarTextoResumen(),
+        imagenesPng: imagenesGeneradas,
+        bloquesTexto: bloquesTexto,
+        onProgreso: (msg) {
+          if (mounted) setState(() => _estadoEnvio = msg);
+        },
       );
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('✅ Parte gráfico enviado correctamente a Telegram'),
+          SnackBar(
+            content: Text(
+                '✅ Parte enviado: $totalPags imagen(es) + ${bloquesTexto.length} mensaje(s) de texto'),
             backgroundColor: Colors.green,
           ),
         );
@@ -231,7 +369,12 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
         );
       }
     } finally {
-      if (mounted) setState(() => _enviandoTelegram = false);
+      if (mounted) {
+        setState(() {
+          _enviandoTelegram = false;
+          _estadoEnvio = '';
+        });
+      }
     }
   }
 
@@ -274,7 +417,9 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancelar')),
           FilledButton(
             onPressed: () async {
               final prefs = await SharedPreferences.getInstance();
@@ -299,6 +444,8 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
       MaterialPageRoute(
         builder: (_) => PantallaGestorItinerarios(
           itinerarios: _itinerarios,
+          telegramToken: _telegramToken,
+          telegramChatId: _telegramChatId,
           onGuardar: (listaActualizada, seleccionadoId) async {
             _itinerarios = listaActualizada;
             _itinerarioSeleccionadoId = seleccionadoId;
@@ -315,131 +462,115 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
   Widget build(BuildContext context) {
     final actual = _itinerarioActual;
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF0F4F8),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0F2942),
-        foregroundColor: Colors.white,
-        title: const Text('Vialidad Invernal', style: TextStyle(fontWeight: FontWeight.bold)),
-        actions: [
-          IconButton(
-            tooltip: 'Gestionar Itinerarios',
-            icon: const Icon(Icons.edit_road),
-            onPressed: _abrirGestorItinerarios,
-          ),
-          IconButton(
-            tooltip: 'Configurar Telegram',
-            icon: const Icon(Icons.send_to_mobile),
-            onPressed: _mostrarDialogoTelegram,
-          ),
-          IconButton(
-            tooltip: 'Actualizar previsión',
-            icon: const Icon(Icons.refresh),
-            onPressed: _cargando ? null : _consultarMeteorologia,
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Container(
-            color: const Color(0xFF173B5E),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Row(
-              children: [
-                const Icon(Icons.route, color: Colors.white70, size: 20),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _itinerarios.isEmpty
-                      ? const Text('Sin itinerarios', style: TextStyle(color: Colors.white))
-                      : DropdownButton<String>(
-                          value: actual?.id,
-                          isExpanded: true,
-                          dropdownColor: const Color(0xFF0F2942),
-                          underline: const SizedBox(),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 15,
-                          ),
-                          items: _itinerarios
-                              .map((it) => DropdownMenuItem(value: it.id, child: Text(it.nombre)))
-                              .toList(),
-                          onChanged: (nuevoId) async {
-                            if (nuevoId != null) {
-                              setState(() => _itinerarioSeleccionadoId = nuevoId);
-                              await _guardarItinerarios();
-                              await _consultarMeteorologia();
-                            }
-                          },
-                        ),
-                ),
-              ],
+    return Stack(
+      children: [
+        // Capa oculta de ancho fijo (420 px) para capturar láminas de 2 puntos sin efecto "chorizo"
+        Positioned(
+          left: 0,
+          top: 0,
+          width: 420,
+          child: Material(
+            color: const Color(0xFFF0F4F8),
+            child: RepaintBoundary(
+              key: _claveCapturaPagina,
+              child: _LaminaInfografiaExportable(
+                nombreItinerario: actual?.nombre ?? 'Sin ruta',
+                ultimaActualizacion: _ultimaActualizacion,
+                modoOffline: _modoOffline,
+                puntos: _puntosLaminaCaptura,
+                paginaActual: _paginaCapturaActual,
+                totalPaginas: _totalPaginasCaptura,
+              ),
             ),
           ),
-          Expanded(
-            child: _cargando
-                ? const Center(child: CircularProgressIndicator())
-                : SingleChildScrollView(
-                    padding: const EdgeInsets.all(12),
-                    child: RepaintBoundary(
-                      key: _claveInfografia,
-                      child: Container(
-                        color: const Color(0xFFF0F4F8),
-                        padding: const EdgeInsets.all(8),
+        ),
+
+        // Interfaz principal visible
+        Scaffold(
+          backgroundColor: const Color(0xFFF0F4F8),
+          appBar: AppBar(
+            backgroundColor: const Color(0xFF0F2942),
+            foregroundColor: Colors.white,
+            title: const Text('Vialidad Invernal',
+                style: TextStyle(fontWeight: FontWeight.bold)),
+            actions: [
+              IconButton(
+                tooltip: 'Gestionar Itinerarios',
+                icon: const Icon(Icons.edit_road),
+                onPressed: _abrirGestorItinerarios,
+              ),
+              IconButton(
+                tooltip: 'Configurar Telegram',
+                icon: const Icon(Icons.send_to_mobile),
+                onPressed: _mostrarDialogoTelegram,
+              ),
+              IconButton(
+                tooltip: 'Actualizar previsión',
+                icon: const Icon(Icons.refresh),
+                onPressed: _cargando ? null : _consultarMeteorologia,
+              ),
+            ],
+          ),
+          body: Column(
+            children: [
+              // Selector superior de itinerario
+              Container(
+                color: const Color(0xFF173B5E),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Row(
+                  children: [
+                    const Icon(Icons.route, color: Colors.white70, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _itinerarios.isEmpty
+                          ? const Text('Sin itinerarios',
+                              style: TextStyle(color: Colors.white))
+                          : DropdownButton<String>(
+                              value: actual?.id,
+                              isExpanded: true,
+                              dropdownColor: const Color(0xFF0F2942),
+                              underline: const SizedBox(),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 15,
+                              ),
+                              items: _itinerarios
+                                  .map((it) => DropdownMenuItem(
+                                      value: it.id, child: Text(it.nombre)))
+                                  .toList(),
+                              onChanged: (nuevoId) async {
+                                if (nuevoId != null) {
+                                  setState(
+                                      () => _itinerarioSeleccionadoId = nuevoId);
+                                  await _guardarItinerarios();
+                                  await _consultarMeteorologia();
+                                }
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Vista previa en pantalla completa
+              Expanded(
+                child: _cargando
+                    ? const Center(child: CircularProgressIndicator())
+                    : SingleChildScrollView(
+                        padding: const EdgeInsets.all(12),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Container(
-                              padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF0F2942),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      const Text(
-                                        '❄️ PARTE DE VIALIDAD INVERNAL',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 15,
-                                        ),
-                                      ),
-                                      if (_modoOffline)
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: Colors.orange,
-                                            borderRadius: BorderRadius.circular(6),
-                                          ),
-                                          child: const Text(
-                                            'OFFLINE',
-                                            style: TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    actual?.nombre ?? 'Sin ruta seleccionada',
-                                    style: const TextStyle(color: Colors.white70, fontSize: 13),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'Actualizado: $_ultimaActualizacion (Hora local)',
-                                    style: const TextStyle(color: Colors.white54, fontSize: 11),
-                                  ),
-                                ],
-                              ),
+                            _CabeceraCompletaInfografia(
+                              nombreItinerario:
+                                  actual?.nombre ?? 'Sin ruta seleccionada',
+                              ultimaActualizacion: _ultimaActualizacion,
+                              modoOffline: _modoOffline,
+                              textoPaginacion: _predicciones.isEmpty
+                                  ? null
+                                  : '${_predicciones.length} pts • ${(_predicciones.length / 2).ceil()} lámina(s)',
                             ),
                             const SizedBox(height: 10),
                             if (_predicciones.isEmpty)
@@ -450,44 +581,217 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
                                   textAlign: TextAlign.center,
                                 ),
                               ),
-                            ..._predicciones.map((pred) => _TarjetaPuntoClima(prediccion: pred)),
+                            ..._predicciones.map(
+                                (pred) => _TarjetaPuntoClima(prediccion: pred)),
                           ],
                         ),
                       ),
+              ),
+
+              // Botón inferior de envío directo a Telegram
+              SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF0088CC),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onPressed:
+                          (_cargando || _enviandoTelegram || _predicciones.isEmpty)
+                              ? null
+                              : _capturarYEnviarTelegram,
+                      icon: _enviandoTelegram
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                  color: Colors.white, strokeWidth: 2),
+                            )
+                          : const Icon(Icons.send),
+                      label: Text(
+                        _enviandoTelegram
+                            ? _estadoEnvio
+                            : 'Enviar Parte a Telegram (${(_predicciones.length / 2).ceil()} fotos + texto)',
+                        style: const TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.bold),
+                      ),
                     ),
-                  ),
-          ),
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF0088CC),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  onPressed: (_cargando || _enviandoTelegram || _predicciones.isEmpty)
-                      ? null
-                      : _capturarYEnviarTelegram,
-                  icon: _enviandoTelegram
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                        )
-                      : const Icon(Icons.send),
-                  label: Text(
-                    _enviandoTelegram
-                        ? 'Generando infografía y enviando...'
-                        : 'Enviar Parte Gráfico a Telegram',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                 ),
               ),
-            ),
+            ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CabeceraCompletaInfografia extends StatelessWidget {
+  final String nombreItinerario;
+  final String ultimaActualizacion;
+  final bool modoOffline;
+  final String? textoPaginacion;
+
+  const _CabeceraCompletaInfografia({
+    required this.nombreItinerario,
+    required this.ultimaActualizacion,
+    required this.modoOffline,
+    this.textoPaginacion,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F2942),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Flexible(
+                child: Text(
+                  '❄️ PARTE DE VIALIDAD INVERNAL',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
+                ),
+              ),
+              if (modoOffline)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.orange,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    'OFFLINE',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                )
+              else if (textoPaginacion != null)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1E4973),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    textoPaginacion!,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            nombreItinerario,
+            style: const TextStyle(color: Colors.white70, fontSize: 13),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'Actualizado: $ultimaActualizacion (Hora local)',
+            style: const TextStyle(color: Colors.white54, fontSize: 11),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LaminaInfografiaExportable extends StatelessWidget {
+  final String nombreItinerario;
+  final String ultimaActualizacion;
+  final bool modoOffline;
+  final List<PrediccionPunto> puntos;
+  final int paginaActual;
+  final int totalPaginas;
+
+  const _LaminaInfografiaExportable({
+    required this.nombreItinerario,
+    required this.ultimaActualizacion,
+    required this.modoOffline,
+    required this.puntos,
+    required this.paginaActual,
+    required this.totalPaginas,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bool esPrimeraPagina = paginaActual == 1;
+
+    return Container(
+      color: const Color(0xFFF0F4F8),
+      padding: const EdgeInsets.all(10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (esPrimeraPagina) ...[
+            _CabeceraCompletaInfografia(
+              nombreItinerario: nombreItinerario,
+              ultimaActualizacion: ultimaActualizacion,
+              modoOffline: modoOffline,
+              textoPaginacion: 'Pág. $paginaActual/$totalPaginas',
+            ),
+            const SizedBox(height: 10),
+          ],
+          ...puntos.map((pred) => _TarjetaPuntoClima(prediccion: pred)),
+          if (!esPrimeraPagina)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0F2942),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      '🛣️ $nombreItinerario',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '🕒 $ultimaActualizacion  •  Pág. $paginaActual/$totalPaginas',
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -503,25 +807,39 @@ class _TarjetaPuntoClima extends StatelessWidget {
   Widget build(BuildContext context) {
     final Color colorBorde;
     final Color colorFondoEtiqueta;
+    final Color colorTextoEtiqueta;
     final String textoAlerta;
 
     switch (prediccion.nivelAlerta) {
       case NivelAlerta.rojo:
         colorBorde = const Color(0xFFD32F2F);
         colorFondoEtiqueta = const Color(0xFFFFEBEE);
-        textoAlerta = 'ALERTA HELADA / NIEVE';
+        colorTextoEtiqueta = const Color(0xFFB71C1C);
+        textoAlerta = 'ALERTA CRÍTICA / NIEVE';
+        break;
+      case NivelAlerta.naranja:
+        colorBorde = const Color(0xFFEF6C00);
+        colorFondoEtiqueta = const Color(0xFFFFF3E0);
+        colorTextoEtiqueta = const Color(0xFFE65100);
+        textoAlerta = 'RIESGO HELADA';
         break;
       case NivelAlerta.amarillo:
-        colorBorde = const Color(0xFFF57C00);
-        colorFondoEtiqueta = const Color(0xFFFFF3E0);
+        colorBorde = const Color(0xFFFBC02D);
+        colorFondoEtiqueta = const Color(0xFFFFFDE7);
+        colorTextoEtiqueta = const Color(0xFF827717);
         textoAlerta = 'PRECAUCIÓN';
         break;
       case NivelAlerta.verde:
         colorBorde = const Color(0xFF2E7D32);
         colorFondoEtiqueta = const Color(0xFFE8F5E9);
+        colorTextoEtiqueta = const Color(0xFF1B5E20);
         textoAlerta = 'NORMAL';
         break;
     }
+
+    final horaCortaMin = prediccion.horaFechaMin.contains(' ')
+        ? prediccion.horaFechaMin.split(' ').last
+        : prediccion.horaFechaMin;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -530,7 +848,8 @@ class _TarjetaPuntoClima extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border(left: BorderSide(color: colorBorde, width: 6)),
         boxShadow: const [
-          BoxShadow(color: Color(0x12000000), blurRadius: 4, offset: Offset(0, 2)),
+          BoxShadow(
+              color: Color(0x12000000), blurRadius: 4, offset: Offset(0, 2)),
         ],
       ),
       padding: const EdgeInsets.all(12),
@@ -542,7 +861,8 @@ class _TarjetaPuntoClima extends StatelessWidget {
               Expanded(
                 child: Text(
                   prediccion.punto.nombre,
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 15),
                 ),
               ),
               Container(
@@ -554,9 +874,9 @@ class _TarjetaPuntoClima extends StatelessWidget {
                 child: Text(
                   textoAlerta,
                   style: TextStyle(
-                    color: colorBorde,
+                    color: colorTextoEtiqueta,
                     fontWeight: FontWeight.bold,
-                    fontSize: 11,
+                    fontSize: 10.5,
                   ),
                 ),
               ),
@@ -571,21 +891,25 @@ class _TarjetaPuntoClima extends StatelessWidget {
                   children: [
                     const Text(
                       'MÍNIMA MADRUGADA',
-                      style: TextStyle(fontSize: 10, color: Colors.black54, fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                          fontSize: 10,
+                          color: Colors.black54,
+                          fontWeight: FontWeight.w600),
                     ),
                     Text(
                       '${prediccion.tempMinMadrugada.toStringAsFixed(1)} °C',
                       style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
-                        color: prediccion.tempMinMadrugada <= 0.5
-                            ? const Color(0xFFD32F2F)
+                        color: prediccion.tempMinMadrugada < 0.1
+                            ? colorTextoEtiqueta
                             : const Color(0xFF0F2942),
                       ),
                     ),
                     Text(
                       'Local: ${prediccion.horaFechaMin}',
-                      style: const TextStyle(fontSize: 11, color: Colors.black54),
+                      style:
+                          const TextStyle(fontSize: 11, color: Colors.black54),
                     ),
                   ],
                 ),
@@ -596,7 +920,10 @@ class _TarjetaPuntoClima extends StatelessWidget {
                   children: [
                     const Text(
                       'MÁXIMA JORNADA',
-                      style: TextStyle(fontSize: 10, color: Colors.black54, fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                          fontSize: 10,
+                          color: Colors.black54,
+                          fontWeight: FontWeight.w600),
                     ),
                     Text(
                       '${prediccion.tempMaxJornada.toStringAsFixed(1)} °C',
@@ -608,7 +935,8 @@ class _TarjetaPuntoClima extends StatelessWidget {
                     ),
                     Text(
                       'Local: ${prediccion.horaFechaMax}',
-                      style: const TextStyle(fontSize: 11, color: Colors.black54),
+                      style:
+                          const TextStyle(fontSize: 11, color: Colors.black54),
                     ),
                   ],
                 ),
@@ -622,19 +950,35 @@ class _TarjetaPuntoClima extends StatelessWidget {
               color: const Color(0xFFF7F9FC),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Flexible(
-                  child: Text(
-                    '☁️ ${prediccion.descripcionMeteoro}',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                Text(
+                  'PREVISIÓN EN HORA MÍNIMA ($horaCortaMin):',
+                  style: const TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.black45,
                   ),
                 ),
-                Text(
-                  '💨 ${prediccion.rachaVientoMax.round()} km/h  '
-                  '${prediccion.nieveTotalCm > 0 ? "❄️ ${prediccion.nieveTotalCm} cm" : "💧 ${prediccion.lluviaTotalMm} mm"}',
-                  style: const TextStyle(fontSize: 12, color: Colors.black87),
+                const SizedBox(height: 2),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        '☁️ ${prediccion.descripcionMeteoro}',
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Text(
+                      '💨 ${prediccion.rachaVientoMin.round()} km/h  '
+                      '${prediccion.nieveHoraMinCm > 0 ? "❄️ ${prediccion.nieveHoraMinCm} cm" : "💧 ${prediccion.lluviaHoraMinMm} mm"}',
+                      style:
+                          const TextStyle(fontSize: 12, color: Colors.black87),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -645,18 +989,26 @@ class _TarjetaPuntoClima extends StatelessWidget {
   }
 }
 
+// ============================================================================
+// PANTALLA DE GESTIÓN DE ITINERARIOS, REORDENACIÓN E IMPORTAR / EXPORTAR
+// ============================================================================
 class PantallaGestorItinerarios extends StatefulWidget {
   final List<Itinerario> itinerarios;
+  final String telegramToken;
+  final String telegramChatId;
   final Future<void> Function(List<Itinerario>, String?) onGuardar;
 
   const PantallaGestorItinerarios({
     super.key,
     required this.itinerarios,
+    required this.telegramToken,
+    required this.telegramChatId,
     required this.onGuardar,
   });
 
   @override
-  State<PantallaGestorItinerarios> createState() => _PantallaGestorItinerariosState();
+  State<PantallaGestorItinerarios> createState() =>
+      _PantallaGestorItinerariosState();
 }
 
 class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
@@ -667,8 +1019,24 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
   void initState() {
     super.initState();
     _lista = widget.itinerarios
-        .map((it) => Itinerario(id: it.id, nombre: it.nombre, puntos: List.from(it.puntos)))
+        .map((it) => Itinerario(
+            id: it.id, nombre: it.nombre, puntos: List.from(it.puntos)))
         .toList();
+  }
+
+  String _generarNombreUnico(String nombreBase) {
+    final limpio = nombreBase.trim().isEmpty
+        ? 'Itinerario importado'
+        : nombreBase.trim();
+    final existentes = _lista.map((e) => e.nombre.toLowerCase()).toSet();
+    if (!existentes.contains(limpio.toLowerCase())) {
+      return limpio;
+    }
+    int contador = 2;
+    while (existentes.contains('$limpio [$contador]'.toLowerCase())) {
+      contador++;
+    }
+    return '$limpio [$contador]';
   }
 
   void _crearNuevoItinerario() {
@@ -681,19 +1049,21 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
           controller: ctrl,
           decoration: const InputDecoration(
             labelText: 'Nombre de la carretera o sector',
-            hintText: 'Ej: A-52 Tramo A Gudiña - Padornelo',
+            hintText: 'Ej: Sector AB-01',
             border: OutlineInputBorder(),
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancelar')),
           FilledButton(
             onPressed: () {
               if (ctrl.text.trim().isNotEmpty) {
                 setState(() {
                   _lista.add(Itinerario(
                     id: DateTime.now().millisecondsSinceEpoch.toString(),
-                    nombre: ctrl.text.trim(),
+                    nombre: _generarNombreUnico(ctrl.text),
                     puntos: [],
                   ));
                   _indiceActivo = _lista.length - 1;
@@ -706,6 +1076,352 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
         ],
       ),
     );
+  }
+
+  Future<void> _confirmarEliminarItinerario() async {
+    if (_lista.isEmpty) return;
+    final actual = _lista[_indiceActivo];
+
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Eliminar itinerario'),
+        content: Text(
+            '¿Seguro que deseas eliminar «${actual.nombre}» y todos sus puntos?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmar == true) {
+      setState(() {
+        _lista.removeAt(_indiceActivo);
+        _indiceActivo = 0;
+      });
+    }
+  }
+
+  Future<void> _confirmarEliminarPunto(int index) async {
+    final actual = _lista[_indiceActivo];
+    final punto = actual.puntos[index];
+
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Eliminar punto'),
+        content: Text('¿Deseas eliminar «${punto.nombre}» del itinerario?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmar == true) {
+      setState(() {
+        actual.puntos.removeAt(index);
+      });
+    }
+  }
+
+  void _moverPunto(int index, int delta) {
+    final puntos = _lista[_indiceActivo].puntos;
+    final nuevoIndex = index + delta;
+    if (nuevoIndex < 0 || nuevoIndex >= puntos.length) return;
+    setState(() {
+      final item = puntos.removeAt(index);
+      puntos.insert(nuevoIndex, item);
+    });
+  }
+
+  Future<void> _importarArchivo() async {
+    try {
+      final resultado = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['json', 'csv', 'txt'],
+        withData: true,
+      );
+
+      if (resultado == null || resultado.files.isEmpty) return;
+
+      final archivo = resultado.files.single;
+      Uint8List? bytes = archivo.bytes;
+      if (bytes == null && archivo.path != null) {
+        bytes = await File(archivo.path!).readAsBytes();
+      }
+      if (bytes == null) {
+        throw Exception('No se pudo leer el contenido del archivo.');
+      }
+
+      final contenido = utf8.decode(bytes, allowMalformed: true).trim();
+      final nombreArchivoSinExt =
+          archivo.name.replaceAll(RegExp(r'\.(json|csv|txt)$', caseSensitive: false), '');
+      final ext = (archivo.extension ?? '').toLowerCase();
+
+      int importados = 0;
+
+      if (ext == 'json' ||
+          contenido.startsWith('{') ||
+          contenido.startsWith('[')) {
+        final decoded = jsonDecode(contenido);
+        final List<Itinerario> nuevos = [];
+
+        if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map<String, dynamic>) {
+              nuevos.add(Itinerario.fromJson(item));
+            }
+          }
+        } else if (decoded is Map<String, dynamic>) {
+          if (decoded['itinerarios'] is List) {
+            for (final item in decoded['itinerarios'] as List) {
+              if (item is Map<String, dynamic>) {
+                nuevos.add(Itinerario.fromJson(item));
+              }
+            }
+          } else {
+            nuevos.add(Itinerario.fromJson(decoded));
+          }
+        }
+
+        if (nuevos.isEmpty) {
+          throw Exception('El archivo JSON no contiene itinerarios válidos.');
+        }
+
+        setState(() {
+          for (final it in nuevos) {
+            final nombreFinal = _generarNombreUnico(it.nombre);
+            _lista.add(Itinerario(
+              id: '${DateTime.now().millisecondsSinceEpoch}_$importados',
+              nombre: nombreFinal,
+              puntos: it.puntos,
+            ));
+            importados++;
+          }
+          _indiceActivo = _lista.length - 1;
+        });
+      } else {
+        // Importación CSV o TXT (Nombre;Latitud;Longitud)
+        final puntos = Itinerario.parsearPuntosDesdeTexto(contenido);
+        if (puntos.isEmpty) {
+          throw Exception(
+              'No se encontraron coordenadas válidas (formato esperado: Nombre;Latitud;Longitud).');
+        }
+
+        final nombreFinal = _generarNombreUnico(nombreArchivoSinExt);
+        setState(() {
+          _lista.add(Itinerario(
+            id: DateTime.now().millisecondsSinceEpoch.toString(),
+            nombre: nombreFinal,
+            puntos: puntos,
+          ));
+          _indiceActivo = _lista.length - 1;
+          importados = 1;
+        });
+      }
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                '✅ Importado correctamente ($importados itinerario${importados > 1 ? 's' : ''}). Pulsa GUARDAR para confirmar.'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text('Error al importar: $e'),
+              backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
+  void _mostrarMenuExportar() {
+    if (_lista.isEmpty) return;
+    final actual = _lista[_indiceActivo];
+
+    String tipoExportacion = 'actual_csv';
+    String destino = 'local';
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setStateDialog) => AlertDialog(
+          title: const Text('Exportar Itinerarios'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('1. Qué deseas exportar:',
+                    style:
+                        TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                RadioListTile<String>(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: 'actual_csv',
+                  groupValue: tipoExportacion,
+                  title: Text('Itinerario actual en CSV («${actual.nombre}»)'),
+                  subtitle: const Text('Compatible con Excel y Bloc de notas'),
+                  onChanged: (v) => setStateDialog(() => tipoExportacion = v!),
+                ),
+                RadioListTile<String>(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: 'actual_json',
+                  groupValue: tipoExportacion,
+                  title: Text('Itinerario actual en JSON («${actual.nombre}»)'),
+                  subtitle: const Text('Para compartir este tramo'),
+                  onChanged: (v) => setStateDialog(() => tipoExportacion = v!),
+                ),
+                RadioListTile<String>(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: 'todos_json',
+                  groupValue: tipoExportacion,
+                  title: Text(
+                      'Todos los itinerarios en JSON (${_lista.length} rutas)'),
+                  subtitle: const Text('Copia de seguridad completa'),
+                  onChanged: (v) => setStateDialog(() => tipoExportacion = v!),
+                ),
+                const Divider(),
+                const Text('2. Destino de guardado:',
+                    style:
+                        TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                RadioListTile<String>(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: 'local',
+                  groupValue: destino,
+                  title: const Text('Guardar en Descargas / carpeta local'),
+                  onChanged: (v) => setStateDialog(() => destino = v!),
+                ),
+                RadioListTile<String>(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: 'telegram',
+                  groupValue: destino,
+                  title: const Text('Enviar archivo a mi Telegram'),
+                  onChanged: (v) => setStateDialog(() => destino = v!),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancelar')),
+            FilledButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await _ejecutarExportacion(tipoExportacion, destino);
+              },
+              child: const Text('Exportar'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _ejecutarExportacion(String tipo, String destino) async {
+    try {
+      final actual = _lista[_indiceActivo];
+      final nombreLimpio = actual.nombre
+          .replaceAll(RegExp(r'[^\w\s-]'), '')
+          .trim()
+          .replaceAll(' ', '_');
+
+      late String contenido;
+      late String nombreArchivo;
+      late String ext;
+
+      if (tipo == 'actual_csv') {
+        contenido = actual.toCsv();
+        nombreArchivo = '${nombreLimpio.isEmpty ? 'itinerario' : nombreLimpio}.csv';
+        ext = 'csv';
+      } else if (tipo == 'actual_json') {
+        contenido = const JsonEncoder.withIndent('  ').convert(actual.toJson());
+        nombreArchivo =
+            '${nombreLimpio.isEmpty ? 'itinerario' : nombreLimpio}.json';
+        ext = 'json';
+      } else {
+        contenido = const JsonEncoder.withIndent('  ')
+            .convert(_lista.map((e) => e.toJson()).toList());
+        final hoy = DateTime.now();
+        final fecha =
+            '${hoy.year}${hoy.month.toString().padLeft(2, '0')}${hoy.day.toString().padLeft(2, '0')}';
+        nombreArchivo = 'copia_vialidad_itinerarios_$fecha.json';
+        ext = 'json';
+      }
+
+      final bytes = Uint8List.fromList(utf8.encode(contenido));
+
+      if (destino == 'telegram') {
+        if (widget.telegramToken.isEmpty || widget.telegramChatId.isEmpty) {
+          throw Exception(
+              'Configura primero tu Token y Chat ID de Telegram en la pantalla principal.');
+        }
+        await ServicioTelegram.enviarDocumentoItinerario(
+          token: widget.telegramToken,
+          chatId: widget.telegramChatId,
+          bytesArchivo: bytes,
+          nombreArchivo: nombreArchivo,
+          descripcion: '📁 Copia de itinerarios — Vialidad Invernal',
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('✅ Archivo «$nombreArchivo» enviado a Telegram'),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+      } else {
+        final rutaGuardada = await FilePicker.platform.saveFile(
+          dialogTitle: 'Guardar archivo en Descargas o carpeta',
+          fileName: nombreArchivo,
+          type: FileType.custom,
+          allowedExtensions: [ext],
+          bytes: bytes,
+        );
+
+        if (rutaGuardada != null && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('✅ Guardado correctamente: $nombreArchivo'),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text('Error al exportar: $e'),
+              backgroundColor: Colors.red),
+        );
+      }
+    }
   }
 
   void _anadirPunto() {
@@ -729,7 +1445,8 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text('1. Buscar población o puerto por nombre:',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                    style:
+                        TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 6),
                 Row(
                   children: [
@@ -737,7 +1454,7 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
                       child: TextField(
                         controller: buscarCtrl,
                         decoration: const InputDecoration(
-                          hintText: 'Ej: Piedrafita, Pajares...',
+                          hintText: 'Ej: Ossa de Montiel, Munera...',
                           isDense: true,
                           border: OutlineInputBorder(),
                         ),
@@ -749,12 +1466,14 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
                           ? const SizedBox(
                               width: 16,
                               height: 16,
-                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                              child: CircularProgressIndicator(
+                                  color: Colors.white, strokeWidth: 2),
                             )
                           : const Icon(Icons.search),
                       onPressed: () async {
                         setStateDialog(() => buscando = true);
-                        final res = await ServicioClima.buscarLugarPorNombre(buscarCtrl.text);
+                        final res = await ServicioClima.buscarLugarPorNombre(
+                            buscarCtrl.text);
                         setStateDialog(() {
                           sugerencias = res;
                           buscando = false;
@@ -775,7 +1494,8 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
                           .map((s) => ListTile(
                                 dense: true,
                                 title: Text(s.nombre),
-                                subtitle: Text('${s.region} (${s.latitud}, ${s.longitud})'),
+                                subtitle: Text(
+                                    '${s.region} (${s.latitud}, ${s.longitud})'),
                                 onTap: () {
                                   if (nombreCtrl.text.isEmpty) {
                                     nombreCtrl.text = s.nombre;
@@ -790,12 +1510,13 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
                   ),
                 const Divider(height: 20),
                 const Text('2. Datos del punto kilométrico:',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                    style:
+                        TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
                 TextField(
                   controller: nombreCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Etiqueta (Ej: PK 42+100 Viaducto)',
+                    labelText: 'Etiqueta (Ej: N-430 pk 434 alto 1000 m)',
                     border: OutlineInputBorder(),
                   ),
                 ),
@@ -805,7 +1526,8 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
                     Expanded(
                       child: TextField(
                         controller: latCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true, signed: true),
                         decoration: const InputDecoration(
                           labelText: 'Latitud',
                           border: OutlineInputBorder(),
@@ -816,7 +1538,8 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
                     Expanded(
                       child: TextField(
                         controller: lonCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true, signed: true),
                         decoration: const InputDecoration(
                           labelText: 'Longitud',
                           border: OutlineInputBorder(),
@@ -829,12 +1552,18 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancelar')),
             FilledButton(
               onPressed: () {
-                final lat = double.tryParse(latCtrl.text.replaceAll(',', '.').trim());
-                final lon = double.tryParse(lonCtrl.text.replaceAll(',', '.').trim());
-                if (nombreCtrl.text.trim().isNotEmpty && lat != null && lon != null) {
+                final lat =
+                    double.tryParse(latCtrl.text.replaceAll(',', '.').trim());
+                final lon =
+                    double.tryParse(lonCtrl.text.replaceAll(',', '.').trim());
+                if (nombreCtrl.text.trim().isNotEmpty &&
+                    lat != null &&
+                    lon != null) {
                   setState(() {
                     _lista[_indiceActivo].puntos.add(
                           PuntoRuta(
@@ -872,35 +1601,48 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
               if (context.mounted) Navigator.pop(context);
             },
             icon: const Icon(Icons.check, color: Colors.white),
-            label: const Text('GUARDAR', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            label: const Text('GUARDAR',
+                style: TextStyle(
+                    color: Colors.white, fontWeight: FontWeight.bold)),
           ),
         ],
       ),
       body: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(14),
         child: Column(
           children: [
+            // Selector de itinerario + botones crear / borrar
             Row(
               children: [
                 Expanded(
                   child: _lista.isEmpty
                       ? const Text('No hay itinerarios creados')
                       : DropdownButtonFormField<int>(
+                          key: ValueKey('dd_${_lista.length}_$_indiceActivo'),
                           value: _indiceActivo,
+                          isExpanded: true,
                           decoration: const InputDecoration(
                             labelText: 'Seleccionar itinerario',
+                            contentPadding: EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
                             border: OutlineInputBorder(),
                           ),
                           items: List.generate(
                             _lista.length,
-                            (i) => DropdownMenuItem(value: i, child: Text(_lista[i].nombre)),
+                            (i) => DropdownMenuItem(
+                              value: i,
+                              child: Text(_lista[i].nombre,
+                                  overflow: TextOverflow.ellipsis),
+                            ),
                           ),
                           onChanged: (val) {
-                            if (val != null) setState(() => _indiceActivo = val);
+                            if (val != null) {
+                              setState(() => _indiceActivo = val);
+                            }
                           },
                         ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 IconButton.filled(
                   tooltip: 'Nuevo itinerario',
                   onPressed: _crearNuevoItinerario,
@@ -909,23 +1651,42 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
                 if (actual != null)
                   IconButton(
                     tooltip: 'Eliminar itinerario',
-                    onPressed: () {
-                      setState(() {
-                        _lista.removeAt(_indiceActivo);
-                        _indiceActivo = 0;
-                      });
-                    },
+                    onPressed: _confirmarEliminarItinerario,
                     icon: const Icon(Icons.delete_outline, color: Colors.red),
                   ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 10),
+
+            // Barra de Importar / Exportar archivos (.csv, .txt, .json)
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _importarArchivo,
+                    icon: const Icon(Icons.file_open_outlined, size: 18),
+                    label: const Text('Importar CSV/JSON'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _lista.isEmpty ? null : _mostrarMenuExportar,
+                    icon: const Icon(Icons.save_alt, size: 18),
+                    label: const Text('Exportar'),
+                  ),
+                ),
+              ],
+            ),
+            const Divider(height: 20),
+
             if (actual != null) ...[
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text('Puntos ordenados (${actual.puntos.length}):',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 15)),
                   FilledButton.tonalIcon(
                     onPressed: _anadirPunto,
                     icon: const Icon(Icons.add_location_alt),
@@ -936,6 +1697,7 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
               const SizedBox(height: 8),
               Expanded(
                 child: ReorderableListView.builder(
+                  buildDefaultDragHandles: false,
                   itemCount: actual.puntos.length,
                   onReorder: (oldIndex, newIndex) {
                     setState(() {
@@ -947,14 +1709,83 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
                   itemBuilder: (ctx, i) {
                     final p = actual.puntos[i];
                     return Card(
-                      key: ValueKey('${p.nombre}_$i'),
-                      child: ListTile(
-                        leading: CircleAvatar(child: Text('${i + 1}')),
-                        title: Text(p.nombre, style: const TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: Text('Lat: ${p.latitud}, Lon: ${p.longitud}'),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.close, color: Colors.red),
-                          onPressed: () => setState(() => actual.puntos.removeAt(i)),
+                      key: ObjectKey(p),
+                      margin: const EdgeInsets.only(bottom: 6),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 6),
+                        child: Row(
+                          children: [
+                            // Icono visible para arrastrar
+                            ReorderableDragStartListener(
+                              index: i,
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 8),
+                                child: Icon(Icons.drag_handle,
+                                    color: Colors.black54),
+                              ),
+                            ),
+                            CircleAvatar(
+                              radius: 14,
+                              child: Text('${i + 1}',
+                                  style: const TextStyle(fontSize: 12)),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(p.nombre,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 14)),
+                                  Text(
+                                    'Lat: ${p.latitud}, Lon: ${p.longitud}',
+                                    style: const TextStyle(
+                                        fontSize: 11.5, color: Colors.black54),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            // Minibotones subir / bajar
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                InkWell(
+                                  onTap:
+                                      i > 0 ? () => _moverPunto(i, -1) : null,
+                                  child: Icon(
+                                    Icons.keyboard_arrow_up,
+                                    size: 22,
+                                    color: i > 0
+                                        ? const Color(0xFF0F2942)
+                                        : Colors.black26,
+                                  ),
+                                ),
+                                InkWell(
+                                  onTap: i < actual.puntos.length - 1
+                                      ? () => _moverPunto(i, 1)
+                                      : null,
+                                  child: Icon(
+                                    Icons.keyboard_arrow_down,
+                                    size: 22,
+                                    color: i < actual.puntos.length - 1
+                                        ? const Color(0xFF0F2942)
+                                        : Colors.black26,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(width: 4),
+                            // Botón borrar con confirmación
+                            IconButton(
+                              tooltip: 'Eliminar punto',
+                              icon: const Icon(Icons.close,
+                                  color: Colors.red, size: 20),
+                              onPressed: () => _confirmarEliminarPunto(i),
+                            ),
+                          ],
                         ),
                       ),
                     );

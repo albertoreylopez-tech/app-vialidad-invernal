@@ -3,38 +3,201 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 class ServicioTelegram {
-  static Future<void> enviarParteConInfografia({
+  static String _extraerErrorTelegram(String body, int statusCode) {
+    try {
+      final jsonErr = jsonDecode(body);
+      if (jsonErr is Map<String, dynamic> && jsonErr['description'] != null) {
+        return jsonErr['description'].toString();
+      }
+    } catch (_) {}
+    return 'HTTP $statusCode: $body';
+  }
+
+  static Future<void> _enviarFotoIndividual({
     required String token,
     required String chatId,
     required Uint8List imagenPng,
-    required String pieDeFoto,
+    required String nombreArchivo,
   }) async {
     final uri = Uri.parse('https://api.telegram.org/bot${token.trim()}/sendPhoto');
     final peticion = http.MultipartRequest('POST', uri);
-
     peticion.fields['chat_id'] = chatId.trim();
-    peticion.fields['caption'] = pieDeFoto.length > 1000
-        ? '${pieDeFoto.substring(0, 995)}...'
-        : pieDeFoto;
-
     peticion.files.add(
       http.MultipartFile.fromBytes(
         'photo',
         imagenPng,
-        filename: 'parte_vialidad.png',
+        filename: nombreArchivo,
       ),
     );
 
-    final respuestaStream = await peticion.send().timeout(const Duration(seconds: 25));
-    final respuesta = await http.Response.fromStream(respuestaStream);
+    final stream = await peticion.send().timeout(const Duration(seconds: 30));
+    final respuesta = await http.Response.fromStream(stream);
 
     if (respuesta.statusCode != 200) {
-      String detalle = respuesta.body;
-      try {
-        final jsonErr = jsonDecode(respuesta.body);
-        detalle = jsonErr['description'] ?? respuesta.body;
-      } catch (_) {}
-      throw Exception('Error de Telegram: $detalle');
+      throw Exception(
+        'Error Telegram (foto): ${_extraerErrorTelegram(respuesta.body, respuesta.statusCode)}',
+      );
+    }
+  }
+
+  static Future<void> _enviarAlbumFotos({
+    required String token,
+    required String chatId,
+    required List<Uint8List> imagenesPng,
+    required int indiceInicial,
+  }) async {
+    final uri =
+        Uri.parse('https://api.telegram.org/bot${token.trim()}/sendMediaGroup');
+    final peticion = http.MultipartRequest('POST', uri);
+    peticion.fields['chat_id'] = chatId.trim();
+
+    final List> mediaItems = [];
+    for (int i = 0; i < imagenesPng.length; i++) {
+      final fieldName = 'foto_$i';
+      final numPag = indiceInicial + i + 1;
+      mediaItems.add({
+        'type': 'photo',
+        'media': 'attach://$fieldName',
+      });
+      peticion.files.add(
+        http.MultipartFile.fromBytes(
+          fieldName,
+          imagenesPng[i],
+          filename: 'parte_vialidad_pag_$numPag.png',
+        ),
+      );
+    }
+
+    peticion.fields['media'] = jsonEncode(mediaItems);
+
+    final stream = await peticion.send().timeout(const Duration(seconds: 40));
+    final respuesta = await http.Response.fromStream(stream);
+
+    if (respuesta.statusCode != 200) {
+      throw Exception(
+        'Error Telegram (álbum): ${_extraerErrorTelegram(respuesta.body, respuesta.statusCode)}',
+      );
+    }
+  }
+
+  static Future<void> _enviarMensajeTexto({
+    required String token,
+    required String chatId,
+    required String texto,
+  }) async {
+    final uri =
+        Uri.parse('https://api.telegram.org/bot${token.trim()}/sendMessage');
+    final respuesta = await http
+        .post(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'chat_id': chatId.trim(),
+            'text': texto,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+
+    if (respuesta.statusCode != 200) {
+      throw Exception(
+        'Error Telegram (texto): ${_extraerErrorTelegram(respuesta.body, respuesta.statusCode)}',
+      );
+    }
+  }
+
+  static Future<void> enviarParteCompleto({
+    required String token,
+    required String chatId,
+    required List<Uint8List> imagenesPng,
+    required List<String> bloquesTexto,
+    void Function(String estado)? onProgreso,
+  }) async {
+    const int maxFotosPorAlbum = 10;
+    final int totalAlbumes = (imagenesPng.length / maxFotosPorAlbum).ceil();
+
+    // 1. Enviar imágenes en álbumes de hasta 10 fotos (20 puntos por álbum)
+    for (int a = 0; a < totalAlbumes; a++) {
+      final inicio = a * maxFotosPorAlbum;
+      final fin = (inicio + maxFotosPorAlbum > imagenesPng.length)
+          ? imagenesPng.length
+          : inicio + maxFotosPorAlbum;
+      final loteFotos = imagenesPng.sublist(inicio, fin);
+
+      onProgreso?.call(
+        totalAlbumes > 1
+            ? 'Enviando álbum ${a + 1} de $totalAlbumes...'
+            : 'Enviando imágenes a Telegram...',
+      );
+
+      if (loteFotos.length == 1) {
+        await _enviarFotoIndividual(
+          token: token,
+          chatId: chatId,
+          imagenPng: loteFotos.first,
+          nombreArchivo: 'parte_vialidad_pag_${inicio + 1}.png',
+        );
+      } else {
+        await _enviarAlbumFotos(
+          token: token,
+          chatId: chatId,
+          imagenesPng: loteFotos,
+          indiceInicial: inicio,
+        );
+      }
+
+      await Future.delayed(const Duration(milliseconds: 600));
+    }
+
+    // 2. Enviar bloques de texto independientes (divididos cada 30 puntos)
+    for (int t = 0; t < bloquesTexto.length; t++) {
+      onProgreso?.call(
+        bloquesTexto.length > 1
+            ? 'Enviando parte escrito (${t + 1}/${bloquesTexto.length})...'
+            : 'Enviando parte escrito...',
+      );
+
+      await _enviarMensajeTexto(
+        token: token,
+        chatId: chatId,
+        texto: bloquesTexto[t],
+      );
+
+      if (t < bloquesTexto.length - 1) {
+        await Future.delayed(const Duration(milliseconds: 600));
+      }
+    }
+  }
+
+  static Future<void> enviarDocumentoItinerario({
+    required String token,
+    required String chatId,
+    required Uint8List bytesArchivo,
+    required String nombreArchivo,
+    String? descripcion,
+  }) async {
+    final uri =
+        Uri.parse('https://api.telegram.org/bot${token.trim()}/sendDocument');
+    final peticion = http.MultipartRequest('POST', uri);
+    peticion.fields['chat_id'] = chatId.trim();
+    if (descripcion != null && descripcion.isNotEmpty) {
+      peticion.fields['caption'] = descripcion;
+    }
+
+    peticion.files.add(
+      http.MultipartFile.fromBytes(
+        'document',
+        bytesArchivo,
+        filename: nombreArchivo,
+      ),
+    );
+
+    final stream = await peticion.send().timeout(const Duration(seconds: 25));
+    final respuesta = await http.Response.fromStream(stream);
+
+    if (respuesta.statusCode != 200) {
+      throw Exception(
+        'Error al enviar archivo a Telegram: ${_extraerErrorTelegram(respuesta.body, respuesta.statusCode)}',
+      );
     }
   }
 }
