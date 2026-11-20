@@ -1158,13 +1158,11 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
       if (archivos.isEmpty) return;
 
       final archivo = archivos.single;
-      Uint8List? bytes = archivo.bytes;
-      if (bytes == null && archivo.path != null) {
-        bytes = await File(archivo.path!).readAsBytes();
+      final String? rutaArchivo = archivo.path;
+      if (rutaArchivo == null || rutaArchivo.isEmpty) {
+        throw Exception('No se pudo obtener la ruta del archivo.');
       }
-      if (bytes == null) {
-        throw Exception('No se pudo leer el contenido del archivo.');
-      }
+      final Uint8List bytes = await File(rutaArchivo).readAsBytes();
 
       final contenido = utf8.decode(bytes, allowMalformed: true).trim();
       final nombreArchivoSinExt =
