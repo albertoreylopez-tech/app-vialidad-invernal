@@ -51,7 +51,7 @@ class ServicioTelegram {
     final peticion = http.MultipartRequest('POST', uri);
     peticion.fields['chat_id'] = chatId.trim();
 
-    final List> mediaItems = [];
+    final List<dynamic> mediaItems = [];
     for (int i = 0; i < imagenesPng.length; i++) {
       final fieldName = 'foto_$i';
       final numPag = indiceInicial + i + 1;
