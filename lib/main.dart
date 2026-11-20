@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -1150,7 +1150,7 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
 
   Future<void> _importarArchivo() async {
     try {
-      final resultado = await FilePicker.platform.pickFiles(
+      final resultado = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['json', 'csv', 'txt'],
         withData: true,
@@ -1396,7 +1396,7 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
           );
         }
       } else {
-        final rutaGuardada = await FilePicker.platform.saveFile(
+        final rutaGuardada = await FilePicker.saveFile(
           dialogTitle: 'Guardar archivo en Descargas o carpeta',
           fileName: nombreArchivo,
           type: FileType.custom,
