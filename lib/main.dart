@@ -1150,15 +1150,14 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
 
   Future<void> _importarArchivo() async {
     try {
-      final resultado = await FilePicker.pickFiles(
+      final archivos = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['json', 'csv', 'txt'],
-        withData: true,
       );
 
-      if (resultado == null || resultado.files.isEmpty) return;
+      if (archivos.isEmpty) return;
 
-      final archivo = resultado.files.single;
+      final archivo = archivos.single;
       Uint8List? bytes = archivo.bytes;
       if (bytes == null && archivo.path != null) {
         bytes = await File(archivo.path!).readAsBytes();
