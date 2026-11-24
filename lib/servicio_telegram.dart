@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
@@ -19,7 +21,8 @@ class ServicioTelegram {
     required Uint8List imagenPng,
     required String nombreArchivo,
   }) async {
-    final uri = Uri.parse('https://api.telegram.org/bot${token.trim()}/sendPhoto');
+    final uri =
+        Uri.parse('https://api.telegram.org/bot${token.trim()}/sendPhoto');
     final peticion = http.MultipartRequest('POST', uri);
     peticion.fields['chat_id'] = chatId.trim();
     peticion.files.add(
@@ -30,12 +33,20 @@ class ServicioTelegram {
       ),
     );
 
-    final stream = await peticion.send().timeout(const Duration(seconds: 30));
-    final respuesta = await http.Response.fromStream(stream);
+    try {
+      final stream = await peticion.send().timeout(const Duration(seconds: 30));
+      final respuesta = await http.Response.fromStream(stream);
 
-    if (respuesta.statusCode != 200) {
+      if (respuesta.statusCode != 200) {
+        throw Exception(
+          'Error Telegram (foto): ${_extraerErrorTelegram(respuesta.body, respuesta.statusCode)}',
+        );
+      }
+    } on TimeoutException {
+      throw Exception('Tiempo de espera agotado al enviar la foto a Telegram.');
+    } on SocketException {
       throw Exception(
-        'Error Telegram (foto): ${_extraerErrorTelegram(respuesta.body, respuesta.statusCode)}',
+        'Sin conexión a internet al intentar contactar con Telegram.',
       );
     }
   }
@@ -70,12 +81,20 @@ class ServicioTelegram {
 
     peticion.fields['media'] = jsonEncode(mediaItems);
 
-    final stream = await peticion.send().timeout(const Duration(seconds: 40));
-    final respuesta = await http.Response.fromStream(stream);
+    try {
+      final stream = await peticion.send().timeout(const Duration(seconds: 40));
+      final respuesta = await http.Response.fromStream(stream);
 
-    if (respuesta.statusCode != 200) {
+      if (respuesta.statusCode != 200) {
+        throw Exception(
+          'Error Telegram (álbum): ${_extraerErrorTelegram(respuesta.body, respuesta.statusCode)}',
+        );
+      }
+    } on TimeoutException {
+      throw Exception('Tiempo de espera agotado al enviar el álbum a Telegram.');
+    } on SocketException {
       throw Exception(
-        'Error Telegram (álbum): ${_extraerErrorTelegram(respuesta.body, respuesta.statusCode)}',
+        'Sin conexión a internet al intentar contactar con Telegram.',
       );
     }
   }
@@ -87,20 +106,28 @@ class ServicioTelegram {
   }) async {
     final uri =
         Uri.parse('https://api.telegram.org/bot${token.trim()}/sendMessage');
-    final respuesta = await http
-        .post(
-          uri,
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({
-            'chat_id': chatId.trim(),
-            'text': texto,
-          }),
-        )
-        .timeout(const Duration(seconds: 20));
+    try {
+      final respuesta = await http
+          .post(
+            uri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'chat_id': chatId.trim(),
+              'text': texto,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
 
-    if (respuesta.statusCode != 200) {
+      if (respuesta.statusCode != 200) {
+        throw Exception(
+          'Error Telegram (texto): ${_extraerErrorTelegram(respuesta.body, respuesta.statusCode)}',
+        );
+      }
+    } on TimeoutException {
+      throw Exception('Tiempo de espera agotado al enviar el texto a Telegram.');
+    } on SocketException {
       throw Exception(
-        'Error Telegram (texto): ${_extraerErrorTelegram(respuesta.body, respuesta.statusCode)}',
+        'Sin conexión a internet al intentar contactar con Telegram.',
       );
     }
   }
@@ -112,43 +139,45 @@ class ServicioTelegram {
     required List<String> bloquesTexto,
     void Function(String estado)? onProgreso,
   }) async {
-    const int maxFotosPorAlbum = 10;
-    final int totalAlbumes = (imagenesPng.length / maxFotosPorAlbum).ceil();
+    // 1. Enviar imágenes (si se elige incluir fotos) en álbumes de hasta 10 fotos
+    if (imagenesPng.isNotEmpty) {
+      const int maxFotosPorAlbum = 10;
+      final int totalAlbumes = (imagenesPng.length / maxFotosPorAlbum).ceil();
 
-    // 1. Enviar imágenes en álbumes de hasta 10 fotos (20 puntos por álbum)
-    for (int a = 0; a < totalAlbumes; a++) {
-      final inicio = a * maxFotosPorAlbum;
-      final fin = (inicio + maxFotosPorAlbum > imagenesPng.length)
-          ? imagenesPng.length
-          : inicio + maxFotosPorAlbum;
-      final loteFotos = imagenesPng.sublist(inicio, fin);
+      for (int a = 0; a < totalAlbumes; a++) {
+        final inicio = a * maxFotosPorAlbum;
+        final fin = (inicio + maxFotosPorAlbum > imagenesPng.length)
+            ? imagenesPng.length
+            : inicio + maxFotosPorAlbum;
+        final loteFotos = imagenesPng.sublist(inicio, fin);
 
-      onProgreso?.call(
-        totalAlbumes > 1
-            ? 'Enviando álbum ${a + 1} de $totalAlbumes...'
-            : 'Enviando imágenes a Telegram...',
-      );
-
-      if (loteFotos.length == 1) {
-        await _enviarFotoIndividual(
-          token: token,
-          chatId: chatId,
-          imagenPng: loteFotos.first,
-          nombreArchivo: 'parte_vialidad_pag_${inicio + 1}.png',
+        onProgreso?.call(
+          totalAlbumes > 1
+              ? 'Enviando álbum ${a + 1} de $totalAlbumes...'
+              : 'Enviando imágenes a Telegram...',
         );
-      } else {
-        await _enviarAlbumFotos(
-          token: token,
-          chatId: chatId,
-          imagenesPng: loteFotos,
-          indiceInicial: inicio,
-        );
+
+        if (loteFotos.length == 1) {
+          await _enviarFotoIndividual(
+            token: token,
+            chatId: chatId,
+            imagenPng: loteFotos.first,
+            nombreArchivo: 'parte_vialidad_pag_${inicio + 1}.png',
+          );
+        } else {
+          await _enviarAlbumFotos(
+            token: token,
+            chatId: chatId,
+            imagenesPng: loteFotos,
+            indiceInicial: inicio,
+          );
+        }
+
+        await Future.delayed(const Duration(milliseconds: 600));
       }
-
-      await Future.delayed(const Duration(milliseconds: 600));
     }
 
-    // 2. Enviar bloques de texto independientes (divididos cada 30 puntos)
+    // 2. Enviar bloques de texto independientes (divididos cada 30 ubicaciones)
     for (int t = 0; t < bloquesTexto.length; t++) {
       onProgreso?.call(
         bloquesTexto.length > 1
@@ -191,12 +220,22 @@ class ServicioTelegram {
       ),
     );
 
-    final stream = await peticion.send().timeout(const Duration(seconds: 25));
-    final respuesta = await http.Response.fromStream(stream);
+    try {
+      final stream = await peticion.send().timeout(const Duration(seconds: 25));
+      final respuesta = await http.Response.fromStream(stream);
 
-    if (respuesta.statusCode != 200) {
+      if (respuesta.statusCode != 200) {
+        throw Exception(
+          'Error al enviar archivo a Telegram: ${_extraerErrorTelegram(respuesta.body, respuesta.statusCode)}',
+        );
+      }
+    } on TimeoutException {
       throw Exception(
-        'Error al enviar archivo a Telegram: ${_extraerErrorTelegram(respuesta.body, respuesta.statusCode)}',
+        'Tiempo de espera agotado al enviar el archivo a Telegram.',
+      );
+    } on SocketException {
+      throw Exception(
+        'Sin conexión a internet al intentar enviar el archivo.',
       );
     }
   }

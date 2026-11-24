@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'modelos.dart';
 import 'servicio_clima.dart';
@@ -47,13 +48,14 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
   List<Itinerario> _itinerarios = [];
   String? _itinerarioSeleccionadoId;
   List<PrediccionPunto> _predicciones = [];
+  ConfiguracionVialidad _config = const ConfiguracionVialidad();
   String _ultimaActualizacion = 'Sin datos aún';
   bool _modoOffline = false;
   bool _cargando = false;
   bool _enviandoTelegram = false;
   String _estadoEnvio = '';
 
-  // Estado temporal para renderizar cada lámina de 2 puntos antes de capturarla
+  // Estado temporal para renderizar cada lámina de 2 ubicaciones antes de capturarla
   List<PrediccionPunto> _puntosLaminaCaptura = [];
   int _paginaCapturaActual = 1;
   int _totalPaginasCaptura = 1;
@@ -75,10 +77,39 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     );
   }
 
+  String _limpiarError(Object e) {
+    return e.toString().replaceFirst('Exception: ', '');
+  }
+
+  String _formatearHora(int hora) {
+    return '${hora.toString().padLeft(2, '0')}:00';
+  }
+
+  String _extraerHoraCorta(String fechaHumana) {
+    if (fechaHumana.contains('a las ')) {
+      return fechaHumana.split('a las ').last.trim();
+    }
+    if (fechaHumana.contains(' ')) {
+      return fechaHumana.split(' ').last.trim();
+    }
+    return fechaHumana;
+  }
+
   Future<void> _inicializarDatos() async {
     final prefs = await SharedPreferences.getInstance();
     _telegramToken = prefs.getString('tg_token') ?? '';
     _telegramChatId = prefs.getString('tg_chat_id') ?? '';
+
+    final rawConfig = prefs.getString('config_vialidad_v3');
+    if (rawConfig != null) {
+      try {
+        _config = ConfiguracionVialidad.fromJson(
+          jsonDecode(rawConfig) as Map<String, dynamic>,
+        );
+      } catch (_) {
+        _config = const ConfiguracionVialidad();
+      }
+    }
 
     final rawItinerarios = prefs.getString('itinerarios_v1');
     if (rawItinerarios != null) {
@@ -126,6 +157,13 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     }
   }
 
+  Future<void> _guardarConfiguracion(ConfiguracionVialidad nuevaConfig) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('config_vialidad_v3', jsonEncode(nuevaConfig.toJson()));
+    setState(() => _config = nuevaConfig);
+    await _consultarMeteorologia();
+  }
+
   Future<void> _consultarMeteorologia() async {
     final actual = _itinerarioActual;
     if (actual == null || actual.puntos.isEmpty) {
@@ -143,14 +181,14 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     final cacheHoraKey = 'cache_hora_${actual.id}';
 
     try {
-      final futuros =
-          actual.puntos.map((p) => ServicioClima.obtenerPrediccionPunto(p));
+      final futuros = actual.puntos
+          .map((p) => ServicioClima.obtenerPrediccionPunto(p, _config));
       final resultados = await Future.wait(futuros);
 
       final ahora = DateTime.now();
       final marcaTiempo =
-          '${ahora.day.toString().padLeft(2, '0')}/${ahora.month.toString().padLeft(2, '0')} '
-          '${ahora.hour.toString().padLeft(2, '0')}:${ahora.minute.toString().padLeft(2, '0')}';
+          '${ahora.day.toString().padLeft(2, '0')}/${ahora.month.toString().padLeft(2, '0')}/${ahora.year} '
+          'a las ${ahora.hour.toString().padLeft(2, '0')}:${ahora.minute.toString().padLeft(2, '0')} h';
 
       await prefs.setString(
           cacheKey, jsonEncode(resultados.map((r) => r.toJson()).toList()));
@@ -163,6 +201,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
         _cargando = false;
       });
     } catch (e) {
+      final motivo = _limpiarError(e);
       final rawCache = prefs.getString(cacheKey);
       final horaCache = prefs.getString(cacheHoraKey) ?? 'Desconocida';
       if (rawCache != null) {
@@ -178,10 +217,11 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
         });
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
+            SnackBar(
+              duration: const Duration(seconds: 6),
               content: Text(
-                  'Sin conexión: mostrando última previsión guardada en caché.'),
-              backgroundColor: Colors.orange,
+                  'Modo OFFLINE (caché): $motivo'),
+              backgroundColor: Colors.orange.shade800,
             ),
           );
         }
@@ -190,8 +230,10 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-                content: Text('Error al obtener datos: $e'),
-                backgroundColor: Colors.red),
+              duration: const Duration(seconds: 6),
+              content: Text('No se pudieron obtener datos: $motivo'),
+              backgroundColor: Colors.red,
+            ),
           );
         }
       }
@@ -224,7 +266,6 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     final actual = _itinerarioActual;
     if (actual == null || _predicciones.isEmpty) return [];
 
-    // Localizar el punto más frío de todo el recorrido para el resumen ejecutivo
     PrediccionPunto masFrio = _predicciones.first;
     int rojos = 0;
     int naranjas = 0;
@@ -242,13 +283,13 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     final String estadoGlobal;
     if (rojos > 0) {
       estadoGlobal =
-          '🔴 ALERTA CRÍTICA ($rojos punto${rojos > 1 ? 's' : ''} en rojo)';
+          '🔴 ALERTA CRÍTICA ($rojos ubicación${rojos > 1 ? 'es' : ''} en rojo)';
     } else if (naranjas > 0) {
       estadoGlobal =
-          '🟠 RIESGO DE HELADA ($naranjas punto${naranjas > 1 ? 's' : ''} bajo cero)';
+          '🟠 RIESGO DE HELADA ($naranjas ubicación${naranjas > 1 ? 'es' : ''} en naranja)';
     } else if (amarillos > 0) {
       estadoGlobal =
-          '🟡 PRECAUCIÓN ($amarillos punto${amarillos > 1 ? 's' : ''} entre 0.1 y 2.0 °C)';
+          '🟡 PRECAUCIÓN ($amarillos ubicación${amarillos > 1 ? 'es' : ''} en amarillo)';
     } else {
       estadoGlobal = '🟢 Sin alertas de helada ni nieve';
     }
@@ -268,8 +309,10 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
       if (b == 0) {
         sb.writeln('❄️ PARTE VIALIDAD INVERNAL');
         sb.writeln(
-            '🛣️ ${actual.nombre} (${_predicciones.length} puntos analizados)');
+            '🛣️ ${actual.nombre} (${_predicciones.length} ubicaciones analizadas)');
         sb.writeln('🕒 Emisión: $_ultimaActualizacion');
+        sb.writeln(
+            '🌙 Franja analizada: ${_formatearHora(_config.horaInicio)} (hoy) a ${_formatearHora(_config.horaFin)} h (mañana)');
         sb.writeln(
             '🌡️ Mínima más baja: ${masFrio.tempMinMadrugada.toStringAsFixed(1)} °C en ${masFrio.punto.nombre} (${masFrio.horaFechaMin})');
         sb.writeln(estadoGlobal);
@@ -283,9 +326,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
       }
 
       for (final p in sublista) {
-        final horaCorta = p.horaFechaMin.contains(' ')
-            ? p.horaFechaMin.split(' ').last
-            : p.horaFechaMin;
+        final horaCorta = _extraerHoraCorta(p.horaFechaMin);
         final precip = p.nieveHoraMinCm > 0
             ? ' | Nieve: ${p.nieveHoraMinCm} cm'
             : (p.lluviaHoraMinMm > 0 ? ' | Lluvia: ${p.lluviaHoraMinMm} mm' : '');
@@ -295,6 +336,19 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
             '   • Mín: ${p.tempMinMadrugada.toStringAsFixed(1)}°C (${p.horaFechaMin}) | Máx: ${p.tempMaxJornada.toStringAsFixed(1)}°C');
         sb.writeln(
             '   • Prev. $horaCorta: ${p.descripcionMeteoro} | Viento: ${p.rachaVientoMin.round()} km/h$precip');
+        if (p.rangoNieve != null) {
+          final acum = p.nieveTotalFranjaCm > 0
+              ? ' (Acum.: ${p.nieveTotalFranjaCm} cm)'
+              : '';
+          sb.writeln('   • ⚠️ Nieve en franja: ${p.rangoNieve}$acum');
+        }
+        if (p.rangoLluviaEngelante != null) {
+          sb.writeln(
+              '   • ⚠️ Lluvia engelante: ${p.rangoLluviaEngelante}');
+        }
+        if (p.rangoCencellada != null) {
+          sb.writeln('   • ⚠️ Cencellada: ${p.rangoCencellada}');
+        }
       }
 
       bloques.add(sb.toString().trim());
@@ -303,42 +357,151 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     return bloques;
   }
 
-  Future<void> _capturarYEnviarTelegram() async {
+  void _mostrarSelectorEnvioTelegram() {
     if (_telegramToken.isEmpty || _telegramChatId.isEmpty) {
       _mostrarDialogoTelegram();
       return;
     }
     if (_predicciones.isEmpty) return;
 
+    final bool hayAlertasGraves = _predicciones.any(
+      (p) =>
+          p.nivelAlerta == NivelAlerta.naranja ||
+          p.nivelAlerta == NivelAlerta.rojo,
+    );
+    final int totalFotos = (_predicciones.length / 2).ceil();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Enviar Parte a Telegram'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: hayAlertasGraves
+                    ? const Color(0xFFFFF3E0)
+                    : const Color(0xFFE8F5E9),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: hayAlertasGraves
+                      ? const Color(0xFFEF6C00)
+                      : const Color(0xFF2E7D32),
+                ),
+              ),
+              child: Text(
+                hayAlertasGraves
+                    ? '⚠️ Se han detectado alertas Naranja o Roja. Se recomienda enviar Fotos + Texto para mayor claridad.'
+                    : '🟢 Sin alertas graves en el recorrido. Para noches tranquilas suele bastar con enviar Solo Texto.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: hayAlertasGraves
+                      ? const Color(0xFFE65100)
+                      : const Color(0xFF1B5E20),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            if (hayAlertasGraves) ...[
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF0088CC),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _ejecutarEnvioTelegram(incluirFotos: true);
+                },
+                icon: const Icon(Icons.collections),
+                label: Text('Enviar Fotos ($totalFotos) + Texto (Recomendado)'),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _ejecutarEnvioTelegram(incluirFotos: false);
+                },
+                icon: const Icon(Icons.description_outlined),
+                label: const Text('Enviar SOLO Texto'),
+              ),
+            ] else ...[
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF2E7D32),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _ejecutarEnvioTelegram(incluirFotos: false);
+                },
+                icon: const Icon(Icons.description_outlined),
+                label: const Text('Enviar SOLO Texto (Recomendado)'),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _ejecutarEnvioTelegram(incluirFotos: true);
+                },
+                icon: const Icon(Icons.collections),
+                label: Text('Enviar Fotos ($totalFotos) + Texto'),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
     final pares = _dividirEnPares(_predicciones);
     final totalPags = pares.length;
 
     setState(() {
       _enviandoTelegram = true;
-      _estadoEnvio = 'Preparando imágenes (1/$totalPags)...';
+      _estadoEnvio = incluirFotos
+          ? 'Preparando imágenes (1/$totalPags)...'
+          : 'Preparando parte escrito...';
     });
 
     try {
       final List<Uint8List> imagenesGeneradas = [];
 
-      for (int i = 0; i < totalPags; i++) {
-        setState(() {
-          _puntosLaminaCaptura = pares[i];
-          _paginaCapturaActual = i + 1;
-          _totalPaginasCaptura = totalPags;
-          _estadoEnvio = 'Generando imagen ${i + 1} de $totalPags...';
-        });
+      if (incluirFotos) {
+        for (int i = 0; i < totalPags; i++) {
+          setState(() {
+            _puntosLaminaCaptura = pares[i];
+            _paginaCapturaActual = i + 1;
+            _totalPaginasCaptura = totalPags;
+            _estadoEnvio = 'Generando imagen ${i + 1} de $totalPags...';
+          });
 
-        // Esperar a que Flutter dibuje la lámina oculta antes de capturarla
-        await Future.delayed(const Duration(milliseconds: 120));
-        await WidgetsBinding.instance.endOfFrame;
+          await Future.delayed(const Duration(milliseconds: 120));
+          await WidgetsBinding.instance.endOfFrame;
 
-        final boundary = _claveCapturaPagina.currentContext!.findRenderObject()
-            as RenderRepaintBoundary;
-        final ui.Image imagen = await boundary.toImage(pixelRatio: 2.5);
-        final ByteData? byteData =
-            await imagen.toByteData(format: ui.ImageByteFormat.png);
-        imagenesGeneradas.add(byteData!.buffer.asUint8List());
+          final boundary = _claveCapturaPagina.currentContext!
+              .findRenderObject() as RenderRepaintBoundary;
+          final ui.Image imagen = await boundary.toImage(pixelRatio: 2.5);
+          final ByteData? byteData =
+              await imagen.toByteData(format: ui.ImageByteFormat.png);
+          imagenesGeneradas.add(byteData!.buffer.asUint8List());
+        }
       }
 
       final bloquesTexto = _generarBloquesTexto();
@@ -354,10 +517,12 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
       );
 
       if (mounted) {
+        final resumenEnvio = incluirFotos
+            ? '$totalPags imagen(es) + ${bloquesTexto.length} mensaje(s) de texto'
+            : '${bloquesTexto.length} mensaje(s) de texto (sin imágenes)';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-                '✅ Parte enviado: $totalPags imagen(es) + ${bloquesTexto.length} mensaje(s) de texto'),
+            content: Text('✅ Parte enviado: $resumenEnvio'),
             backgroundColor: Colors.green,
           ),
         );
@@ -365,7 +530,9 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('❌ $e'), backgroundColor: Colors.red),
+          SnackBar(
+              content: Text('❌ ${_limpiarError(e)}'),
+              backgroundColor: Colors.red),
         );
       }
     } finally {
@@ -378,6 +545,165 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     }
   }
 
+  void _mostrarAyudaTelegram() {
+    const urlApi = 'https://api.telegram.org/bot<TU_TOKEN>/getUpdates';
+    const urlVideo = 'https://www.youtube.com/watch?v=9Cy1ELn4Zts&t=100s';
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cómo configurar el Bot de Telegram'),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                '¿Qué es esto y para qué sirve?',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Para que la aplicación pueda enviar los partes a un chat o grupo de Telegram, necesita un emisario automático propio (un Bot) y el identificador del chat destino (Chat ID).',
+                style: TextStyle(fontSize: 13),
+              ),
+              const Divider(height: 20),
+              const Text(
+                'Crear el bot y obtener el token con @BotFather',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                '1. Abre Telegram y busca @BotFather (asegúrate de que tenga la insignia de verificación oficial).\n'
+                '2. Pulsa Iniciar o envía /newbot.\n'
+                '3. Escribe el nombre visible que tendrá el bot.\n'
+                '4. Escribe un nombre de usuario único sin espacios que termine en bot o _bot (por ejemplo, mi_aviso_bot).\n'
+                '5. Copia y guarda el HTTP API token que entrega. Es un código alfanumérico muy largo. Si se pierde más adelante, entra en @BotFather, envía /mybots, elige el bot y pulsa API Token.',
+                style: TextStyle(fontSize: 13),
+              ),
+              const Divider(height: 20),
+              const Text(
+                'Obtener el chat_id',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'El chat_id identifica el chat (usuario, grupo o canal) al que el bot enviará los mensajes. También es necesario introducirlo en la aplicación.',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                '1. Abre el chat del nuevo bot en Telegram y pulsa Iniciar (o envíale un mensaje como hola). Este paso es imprescindible para activar el bot.\n'
+                '2. Abre en el navegador esta URL sustituyendo la parte en rojo por el token real:',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF5F7FA),
+                  border: Border.all(color: Colors.black26),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    RichText(
+                      text: const TextSpan(
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: Colors.black,
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w600,
+                        ),
+                        children: [
+                          TextSpan(text: 'https://api.telegram.org/bot'),
+                          TextSpan(
+                            text: '<TU_TOKEN>',
+                            style: TextStyle(
+                              color: Colors.red,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          TextSpan(text: '/getUpdates'),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () {
+                          Clipboard.setData(const ClipboardData(text: urlApi));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('URL copiada al portapapeles'),
+                              duration: Duration(seconds: 2),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.copy, size: 16),
+                        label: const Text('Copiar URL',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '3. Busca en la respuesta JSON el campo "chat" y copia el valor numérico de "id" (por ejemplo, 123456789 para un chat privado, o un número negativo como -1001234567890 para un grupo o canal).\n'
+                '4. Si la lista "result" aparece vacía ([]), envía otro mensaje al bot y recarga la URL.',
+                style: TextStyle(fontSize: 13),
+              ),
+              const Divider(height: 20),
+              const Text(
+                'Vídeo explicativo:',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              ),
+              const SizedBox(height: 4),
+              const SelectableText(
+                urlVideo,
+                style: TextStyle(fontSize: 12.5, color: Color(0xFF0088CC)),
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () {
+                    Clipboard.setData(const ClipboardData(text: urlVideo));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content:
+                            Text('Enlace del vídeo copiado al portapapeles'),
+                        duration: Duration(seconds: 2),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.copy, size: 16),
+                  label: const Text('Copiar enlace del vídeo',
+                      style: TextStyle(fontSize: 12)),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Entendido'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _mostrarDialogoTelegram() {
     final tokenCtrl = TextEditingController(text: _telegramToken);
     final chatCtrl = TextEditingController(text: _telegramChatId);
@@ -385,14 +711,26 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Configurar Bot de Telegram'),
+        title: Row(
+          children: [
+            const Expanded(
+              child: Text('Configurar Bot de Telegram',
+                  style: TextStyle(fontSize: 18)),
+            ),
+            IconButton(
+              tooltip: 'Ayuda paso a paso',
+              icon: const Icon(Icons.help_outline, color: Color(0xFF0088CC)),
+              onPressed: _mostrarAyudaTelegram,
+            ),
+          ],
+        ),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                'Introduce los datos obtenidos en @BotFather y @userinfobot. Se guardan solo en tu teléfono.',
-                style: TextStyle(fontSize: 13, color: Colors.black54),
+                'Las claves se guardan únicamente en la memoria local del dispositivo. Pulsa el icono (?) arriba para ver la guía paso a paso.',
+                style: TextStyle(fontSize: 12.5, color: Colors.black54),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -409,7 +747,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
                 keyboardType: TextInputType.text,
                 decoration: const InputDecoration(
                   labelText: 'Chat ID destino',
-                  hintText: '987654321',
+                  hintText: '987654321 o -100...',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -458,13 +796,37 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     );
   }
 
+  void _abrirAyuda() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const PantallaAyuda()),
+    );
+  }
+
+  void _abrirConfiguracion() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PantallaConfiguracion(
+          configActual: _config,
+          onAbrirItinerarios: _abrirGestorItinerarios,
+          onAbrirTelegram: _mostrarDialogoTelegram,
+          onAbrirAyuda: _abrirAyuda,
+          onGuardarConfig: _guardarConfiguracion,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final actual = _itinerarioActual;
+    final textoFranja =
+        'Franja: ${_formatearHora(_config.horaInicio)} (hoy) → ${_formatearHora(_config.horaFin)} h (mañana)';
 
     return Stack(
       children: [
-        // Capa oculta de ancho fijo (420 px) para capturar láminas de 2 puntos sin efecto "chorizo"
+        // Capa oculta de ancho fijo (420 px) para capturar láminas de 2 ubicaciones
         Positioned(
           left: 0,
           top: 0,
@@ -476,6 +838,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
               child: _LaminaInfografiaExportable(
                 nombreItinerario: actual?.nombre ?? 'Sin ruta',
                 ultimaActualizacion: _ultimaActualizacion,
+                textoFranja: textoFranja,
                 modoOffline: _modoOffline,
                 puntos: _puntosLaminaCaptura,
                 paginaActual: _paginaCapturaActual,
@@ -495,25 +858,25 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
                 style: TextStyle(fontWeight: FontWeight.bold)),
             actions: [
               IconButton(
-                tooltip: 'Gestionar Itinerarios',
-                icon: const Icon(Icons.edit_road),
-                onPressed: _abrirGestorItinerarios,
-              ),
-              IconButton(
-                tooltip: 'Configurar Telegram',
-                icon: const Icon(Icons.send_to_mobile),
-                onPressed: _mostrarDialogoTelegram,
-              ),
-              IconButton(
                 tooltip: 'Actualizar previsión',
                 icon: const Icon(Icons.refresh),
                 onPressed: _cargando ? null : _consultarMeteorologia,
+              ),
+              IconButton(
+                tooltip: 'Ayuda y Acerca de',
+                icon: const Icon(Icons.help_outline),
+                onPressed: _abrirAyuda,
+              ),
+              IconButton(
+                tooltip: 'Configuración',
+                icon: const Icon(Icons.settings),
+                onPressed: _abrirConfiguracion,
               ),
             ],
           ),
           body: Column(
             children: [
-              // Selector superior de itinerario
+              // Selector superior de sector / itinerario
               Container(
                 color: const Color(0xFF173B5E),
                 padding:
@@ -567,17 +930,18 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
                               nombreItinerario:
                                   actual?.nombre ?? 'Sin ruta seleccionada',
                               ultimaActualizacion: _ultimaActualizacion,
+                              textoFranja: textoFranja,
                               modoOffline: _modoOffline,
                               textoPaginacion: _predicciones.isEmpty
                                   ? null
-                                  : '${_predicciones.length} pts • ${(_predicciones.length / 2).ceil()} lámina(s)',
+                                  : '${_predicciones.length} ubic. • ${(_predicciones.length / 2).ceil()} lámina(s)',
                             ),
                             const SizedBox(height: 10),
                             if (_predicciones.isEmpty)
                               const Padding(
                                 padding: EdgeInsets.all(24),
                                 child: Text(
-                                  'Pulsa el icono de carretera arriba a la derecha para añadir puntos kilométricos.',
+                                  'Accede a Configuración (⚙️) para gestionar itinerarios y añadir ubicaciones.',
                                   textAlign: TextAlign.center,
                                 ),
                               ),
@@ -588,7 +952,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
                       ),
               ),
 
-              // Botón inferior de envío directo a Telegram
+              // Botón inferior de envío a Telegram (abre selector Solo Texto / Fotos + Texto)
               SafeArea(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -604,7 +968,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
                       onPressed:
                           (_cargando || _enviandoTelegram || _predicciones.isEmpty)
                               ? null
-                              : _capturarYEnviarTelegram,
+                              : _mostrarSelectorEnvioTelegram,
                       icon: _enviandoTelegram
                           ? const SizedBox(
                               width: 20,
@@ -616,7 +980,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
                       label: Text(
                         _enviandoTelegram
                             ? _estadoEnvio
-                            : 'Enviar Parte a Telegram (${(_predicciones.length / 2).ceil()} fotos + texto)',
+                            : 'Enviar Parte a Telegram',
                         style: const TextStyle(
                             fontSize: 15, fontWeight: FontWeight.bold),
                       ),
@@ -635,12 +999,14 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
 class _CabeceraCompletaInfografia extends StatelessWidget {
   final String nombreItinerario;
   final String ultimaActualizacion;
+  final String textoFranja;
   final bool modoOffline;
   final String? textoPaginacion;
 
   const _CabeceraCompletaInfografia({
     required this.nombreItinerario,
     required this.ultimaActualizacion,
+    required this.textoFranja,
     required this.modoOffline,
     this.textoPaginacion,
   });
@@ -712,7 +1078,11 @@ class _CabeceraCompletaInfografia extends StatelessWidget {
           ),
           const SizedBox(height: 2),
           Text(
-            'Actualizado: $ultimaActualizacion (Hora local)',
+            'Actualizado: $ultimaActualizacion',
+            style: const TextStyle(color: Colors.white60, fontSize: 11),
+          ),
+          Text(
+            textoFranja,
             style: const TextStyle(color: Colors.white54, fontSize: 11),
           ),
         ],
@@ -724,6 +1094,7 @@ class _CabeceraCompletaInfografia extends StatelessWidget {
 class _LaminaInfografiaExportable extends StatelessWidget {
   final String nombreItinerario;
   final String ultimaActualizacion;
+  final String textoFranja;
   final bool modoOffline;
   final List<PrediccionPunto> puntos;
   final int paginaActual;
@@ -732,6 +1103,7 @@ class _LaminaInfografiaExportable extends StatelessWidget {
   const _LaminaInfografiaExportable({
     required this.nombreItinerario,
     required this.ultimaActualizacion,
+    required this.textoFranja,
     required this.modoOffline,
     required this.puntos,
     required this.paginaActual,
@@ -753,6 +1125,7 @@ class _LaminaInfografiaExportable extends StatelessWidget {
             _CabeceraCompletaInfografia(
               nombreItinerario: nombreItinerario,
               ultimaActualizacion: ultimaActualizacion,
+              textoFranja: textoFranja,
               modoOffline: modoOffline,
               textoPaginacion: 'Pág. $paginaActual/$totalPaginas',
             ),
@@ -782,7 +1155,7 @@ class _LaminaInfografiaExportable extends StatelessWidget {
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    '🕒 $ultimaActualizacion  •  Pág. $paginaActual/$totalPaginas',
+                    'Pág. $paginaActual/$totalPaginas',
                     style: const TextStyle(
                       color: Colors.white70,
                       fontSize: 11,
@@ -802,6 +1175,13 @@ class _TarjetaPuntoClima extends StatelessWidget {
   final PrediccionPunto prediccion;
 
   const _TarjetaPuntoClima({required this.prediccion});
+
+  String _extraerHora(String fechaHumana) {
+    if (fechaHumana.contains('a las ')) {
+      return fechaHumana.split('a las ').last.trim();
+    }
+    return fechaHumana;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -837,9 +1217,7 @@ class _TarjetaPuntoClima extends StatelessWidget {
         break;
     }
 
-    final horaCortaMin = prediccion.horaFechaMin.contains(' ')
-        ? prediccion.horaFechaMin.split(' ').last
-        : prediccion.horaFechaMin;
+    final horaCortaMin = _extraerHora(prediccion.horaFechaMin);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -901,13 +1279,13 @@ class _TarjetaPuntoClima extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
-                        color: prediccion.tempMinMadrugada < 0.1
-                            ? colorTextoEtiqueta
-                            : const Color(0xFF0F2942),
+                        color: prediccion.nivelAlerta == NivelAlerta.verde
+                            ? const Color(0xFF0F2942)
+                            : colorTextoEtiqueta,
                       ),
                     ),
                     Text(
-                      'Local: ${prediccion.horaFechaMin}',
+                      prediccion.horaFechaMin,
                       style:
                           const TextStyle(fontSize: 11, color: Colors.black54),
                     ),
@@ -934,7 +1312,7 @@ class _TarjetaPuntoClima extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      'Local: ${prediccion.horaFechaMax}',
+                      prediccion.horaFechaMax,
                       style:
                           const TextStyle(fontSize: 11, color: Colors.black54),
                     ),
@@ -983,7 +1361,449 @@ class _TarjetaPuntoClima extends StatelessWidget {
               ],
             ),
           ),
+          if (prediccion.tieneFenomenosCriticos) ...[
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFEBEE),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFEF9A9A)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (prediccion.rangoNieve != null)
+                    Text(
+                      '⚠️ Nieve en franja: ${prediccion.rangoNieve}'
+                      '${prediccion.nieveTotalFranjaCm > 0 ? " (Acum.: ${prediccion.nieveTotalFranjaCm} cm)" : ""}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFFB71C1C),
+                      ),
+                    ),
+                  if (prediccion.rangoLluviaEngelante != null)
+                    Text(
+                      '⚠️ Lluvia engelante: ${prediccion.rangoLluviaEngelante}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFFB71C1C),
+                      ),
+                    ),
+                  if (prediccion.rangoCencellada != null)
+                    Text(
+                      '⚠️ Cencellada: ${prediccion.rangoCencellada}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFFB71C1C),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
         ],
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// PANTALLA DE CONFIGURACIÓN (MENÚ ENGRANAJE)
+// ============================================================================
+class PantallaConfiguracion extends StatefulWidget {
+  final ConfiguracionVialidad configActual;
+  final Future<void> Function() onAbrirItinerarios;
+  final VoidCallback onAbrirTelegram;
+  final VoidCallback onAbrirAyuda;
+  final Future<void> Function(ConfiguracionVialidad) onGuardarConfig;
+
+  const PantallaConfiguracion({
+    super.key,
+    required this.configActual,
+    required this.onAbrirItinerarios,
+    required this.onAbrirTelegram,
+    required this.onAbrirAyuda,
+    required this.onGuardarConfig,
+  });
+
+  @override
+  State<PantallaConfiguracion> createState() => _PantallaConfiguracionState();
+}
+
+class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
+  late int _horaInicio;
+  late int _horaFin;
+  late TextEditingController _verdeAmarilloCtrl;
+  late TextEditingController _amarilloNaranjaCtrl;
+  late TextEditingController _naranjaRojoCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _horaInicio = widget.configActual.horaInicio;
+    _horaFin = widget.configActual.horaFin;
+    _verdeAmarilloCtrl = TextEditingController(
+        text: widget.configActual.umbralVerdeAmarillo.toStringAsFixed(1));
+    _amarilloNaranjaCtrl = TextEditingController(
+        text: widget.configActual.umbralAmarilloNaranja.toStringAsFixed(1));
+    _naranjaRojoCtrl = TextEditingController(
+        text: widget.configActual.umbralNaranjaRojo.toStringAsFixed(1));
+  }
+
+  @override
+  void dispose() {
+    _verdeAmarilloCtrl.dispose();
+    _amarilloNaranjaCtrl.dispose();
+    _naranjaRojoCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _guardarParametros() async {
+    final va = double.tryParse(
+        _verdeAmarilloCtrl.text.replaceAll(',', '.').trim());
+    final an = double.tryParse(
+        _amarilloNaranjaCtrl.text.replaceAll(',', '.').trim());
+    final nr = double.tryParse(
+        _naranjaRojoCtrl.text.replaceAll(',', '.').trim());
+
+    if (va == null || an == null || nr == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Introduce valores numéricos válidos para los umbrales.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    if (!(va > an && an > nr)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Los umbrales deben ir en orden descendente (Verde/Amarillo > Amarillo/Naranja > Naranja/Rojo).'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    final nuevaConfig = ConfiguracionVialidad(
+      horaInicio: _horaInicio,
+      horaFin: _horaFin,
+      umbralVerdeAmarillo: va,
+      umbralAmarilloNaranja: an,
+      umbralNaranjaRojo: nr,
+    );
+
+    await widget.onGuardarConfig(nuevaConfig);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('✅ Parámetros guardados y previsión actualizada'),
+          backgroundColor: Colors.green,
+        ),
+      );
+      Navigator.pop(context);
+    }
+  }
+
+  void _restaurarPorDefecto() {
+    setState(() {
+      _horaInicio = 22;
+      _horaFin = 9;
+      _verdeAmarilloCtrl.text = '2.0';
+      _amarilloNaranjaCtrl.text = '0.0';
+      _naranjaRojoCtrl.text = '-5.0';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF0F4F8),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0F2942),
+        foregroundColor: Colors.white,
+        title: const Text('Configuración'),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(14),
+        children: [
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.edit_road, color: Color(0xFF0F2942)),
+                  title: const Text('Itinerarios y Ubicaciones',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: const Text(
+                      'Crear sectores, reordenar e importar/exportar archivos'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: widget.onAbrirItinerarios,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading:
+                      const Icon(Icons.send_to_mobile, color: Color(0xFF0088CC)),
+                  title: const Text('Configurar Bot de Telegram',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: const Text(
+                      'Introducir Token, Chat ID y consultar guía de activación'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: widget.onAbrirTelegram,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading:
+                      const Icon(Icons.help_outline, color: Color(0xFF0F2942)),
+                  title: const Text('Ayuda y Acerca de',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: const Text(
+                      'Funcionamiento, fuente de datos y licencia abierta'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: widget.onAbrirAyuda,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Franja horaria nocturna y de madrugada',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'La primera hora corresponde al día en curso (tarde-noche) y la segunda a la mañana del día siguiente oficial. Se analizará el tramo continuo entre ambas.',
+                    style: TextStyle(fontSize: 12.5, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          value: _horaInicio,
+                          decoration: const InputDecoration(
+                            labelText: 'Inicio (Hoy)',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          items: List.generate(12, (i) => i + 12)
+                              .map((h) => DropdownMenuItem(
+                                    value: h,
+                                    child: Text(
+                                        '${h.toString().padLeft(2, '0')}:00 h'),
+                                  ))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) setState(() => _horaInicio = v);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          value: _horaFin,
+                          decoration: const InputDecoration(
+                            labelText: 'Fin (Mañana)',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          items: List.generate(16, (i) => i)
+                              .map((h) => DropdownMenuItem(
+                                    value: h,
+                                    child: Text(
+                                        '${h.toString().padLeft(2, '0')}:00 h'),
+                                  ))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) setState(() => _horaFin = v);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 28),
+                  const Text(
+                    'Umbrales del semáforo de temperaturas (°C)',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Define las tres temperaturas frontera. La nieve, la lluvia engelante y la cencellada en cualquier hora de la franja forzarán siempre el nivel Rojo.',
+                    style: TextStyle(fontSize: 12.5, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _verdeAmarilloCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true, signed: true),
+                    decoration: const InputDecoration(
+                      labelText: '🟢 / 🟡 Frontera Verde a Amarillo (°C)',
+                      helperText: 'Por encima de este valor será Verde',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _amarilloNaranjaCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true, signed: true),
+                    decoration: const InputDecoration(
+                      labelText: '🟡 / 🟠 Frontera Amarillo a Naranja (°C)',
+                      helperText:
+                          'Por encima será Amarillo; igual o inferior será Naranja',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _naranjaRojoCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true, signed: true),
+                    decoration: const InputDecoration(
+                      labelText: '🟠 / 🔴 Frontera Naranja a Rojo (°C)',
+                      helperText: 'Por debajo de este valor será Rojo',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      OutlinedButton(
+                        onPressed: _restaurarPorDefecto,
+                        child: const Text('Restaurar'),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF0F2942),
+                          ),
+                          onPressed: _guardarParametros,
+                          icon: const Icon(Icons.save),
+                          label: const Text('Guardar parámetros'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// PANTALLA DE AYUDA Y ACERCA DE
+// ============================================================================
+class PantallaAyuda extends StatelessWidget {
+  const PantallaAyuda({super.key});
+
+  Widget _seccion(String titulo, String cuerpo) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            titulo,
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 15,
+              color: Color(0xFF0F2942),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            cuerpo,
+            style: const TextStyle(
+                fontSize: 13.5, height: 1.45, color: Colors.black87),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF0F4F8),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0F2942),
+        foregroundColor: Colors.white,
+        title: const Text('Ayuda y Acerca de'),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '❄️ Vialidad Invernal (v3.0)',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 19,
+                    color: Color(0xFF0F2942),
+                  ),
+                ),
+                const Divider(height: 24),
+                _seccion(
+                  '¿Para qué sirve esta aplicación?',
+                  'Herramienta de apoyo operativo diseñada para la conservación de carreteras y los equipos de vialidad invernal. Permite supervisar de un vistazo la previsión meteorológica exacta en cada ubicación de un sector y generar partes técnicos listos para su envío por Telegram (y fácil reenvío a WhatsApp).',
+                ),
+                _seccion(
+                  'Fuente de los datos meteorológicos',
+                  'Las previsiones se obtienen en tiempo real mediante la API de Open-Meteo, que combina modelos meteorológicos de alta resolución (como ECMWF, DWD y AEMET) consultados por coordenadas geográficas exactas (latitud y longitud). Todas las fechas y horas se muestran en hora oficial local.\n\n'
+                  'Nota: Esta aplicación es una herramienta de apoyo basada en modelos numéricos y no sustituye a los avisos oficiales de AEMET ni a la vigilancia directa en carretera.',
+                ),
+                _seccion(
+                  'Cómo funciona el análisis y el semáforo de alertas',
+                  'En cada consulta, la aplicación analiza la franja horaria nocturna y de madrugada (configurable en Ajustes), abarcando desde la tarde-noche del día en curso hasta la mañana del día siguiente:\n\n'
+                  '• Temperatura mínima: Localiza la hora más fría de la franja y muestra el estado del cielo, la racha de viento y la precipitación previstos exactamente a esa hora (en caso de empate térmico, prioriza la hora con el meteoro más adverso).\n'
+                  '• Semáforo personalizable: Clasifica cada ubicación en Verde, Amarillo, Naranja o Rojo según los umbrales de temperatura, que pueden ajustarse libremente en el menú de configuración.\n'
+                  '• Escaneo de fenómenos críticos (Alerta Roja automática): Independientemente de la temperatura mínima, la aplicación recorre toda la franja horaria buscando previsión de nieve, lluvia engelante o cencellada (niebla engelante). Si detecta cualquiera de estos fenómenos en algún momento de la noche, fuerza la ubicación a Rojo e indica la ventana horaria completa (de primera a última hora afectada).',
+                ),
+                _seccion(
+                  'Envío de partes por Telegram',
+                  'Desde el botón principal es posible enviar el parte al chat o grupo configurado eligiendo entre dos modalidades:\n\n'
+                  '• Solo texto: Resumen ejecutivo con la ubicación más fría y listado completo de ubicaciones, ideal para noches tranquilas.\n'
+                  '• Fotos + texto: Genera automáticamente láminas gráficas proporcionadas (2 ubicaciones por imagen) en formato álbum y envía el listado completo por separado para evitar recortes. Si existen alertas Naranjas o Rojas, la aplicación sugerirá esta opción.',
+                ),
+                _seccion(
+                  'Gestión de itinerarios y modo sin conexión',
+                  '• Itinerarios: Desde el menú de configuración (⚙️) es posible crear sectores, añadir ubicaciones por nombre o coordenadas, reordenarlas arrastrando o mediante las flechas y realizar copias de seguridad (Importar / Exportar en .csv, .txt o .json) en el dispositivo o vía Telegram.\n'
+                  '• Caché de emergencia: Si en algún momento no hay cobertura o el servidor meteorológico no responde, la aplicación conserva y muestra la última previsión descargada indicando el aviso OFFLINE.',
+                ),
+                const Divider(height: 20),
+                _seccion(
+                  'Autoría y licencia de código abierto',
+                  '(c) Alberto Rey López - Jefe Coex AB-01\n\n'
+                  'Esta aplicación se distribuye bajo licencia de código abierto (Open Source). Su código fuente es público y puede ser utilizado, modificado y adaptado libremente por cualquier usuario, servicio de conservación o entidad, siempre que se cite expresamente al creador de la idea primigenia.',
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1087,7 +1907,7 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
       builder: (ctx) => AlertDialog(
         title: const Text('Eliminar itinerario'),
         content: Text(
-            '¿Seguro que deseas eliminar «${actual.nombre}» y todos sus puntos?'),
+            '¿Seguro que deseas eliminar «${actual.nombre}» y todas sus ubicaciones?'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -1116,8 +1936,9 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
     final confirmar = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Eliminar punto'),
-        content: Text('¿Deseas eliminar «${punto.nombre}» del itinerario?'),
+        title: const Text('Eliminar ubicación'),
+        content:
+            Text('¿Deseas eliminar «${punto.nombre}» del itinerario?'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -1165,8 +1986,8 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
       final Uint8List bytes = await File(rutaArchivo).readAsBytes();
 
       final contenido = utf8.decode(bytes, allowMalformed: true).trim();
-      final nombreArchivoSinExt =
-          archivo.name.replaceAll(RegExp(r'\.(json|csv|txt)$', caseSensitive: false), '');
+      final nombreArchivoSinExt = archivo.name.replaceAll(
+          RegExp(r'\.(json|csv|txt)$', caseSensitive: false), '');
       final ext = (archivo.extension ?? '').toLowerCase();
 
       int importados = 0;
@@ -1212,7 +2033,6 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
           _indiceActivo = _lista.length - 1;
         });
       } else {
-        // Importación CSV o TXT (Nombre;Latitud;Longitud)
         final puntos = Itinerario.parsearPuntosDesdeTexto(contenido);
         if (puntos.isEmpty) {
           throw Exception(
@@ -1251,6 +2071,29 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
     }
   }
 
+  Widget _opcionRadio({
+    required bool seleccionado,
+    required String titulo,
+    String? subtitulo,
+    required VoidCallback onTap,
+  }) {
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(
+        seleccionado
+            ? Icons.radio_button_checked
+            : Icons.radio_button_unchecked,
+        color: seleccionado ? const Color(0xFF0F2942) : Colors.black45,
+      ),
+      title: Text(titulo, style: const TextStyle(fontSize: 13.5)),
+      subtitle: subtitulo != null
+          ? Text(subtitulo, style: const TextStyle(fontSize: 12))
+          : null,
+      onTap: onTap,
+    );
+  }
+
   void _mostrarMenuExportar() {
     if (_lista.isEmpty) return;
     final actual = _lista[_indiceActivo];
@@ -1268,56 +2111,44 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('1. Qué deseas exportar:',
+                const Text('1. Qué exportar:',
                     style:
                         TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                RadioListTile<String>(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  value: 'actual_csv',
-                  groupValue: tipoExportacion,
-                  title: Text('Itinerario actual en CSV («${actual.nombre}»)'),
-                  subtitle: const Text('Compatible con Excel y Bloc de notas'),
-                  onChanged: (v) => setStateDialog(() => tipoExportacion = v!),
+                _opcionRadio(
+                  seleccionado: tipoExportacion == 'actual_csv',
+                  titulo: 'Itinerario actual en CSV («${actual.nombre}»)',
+                  subtitulo: 'Compatible con Excel y Bloc de notas',
+                  onTap: () =>
+                      setStateDialog(() => tipoExportacion = 'actual_csv'),
                 ),
-                RadioListTile<String>(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  value: 'actual_json',
-                  groupValue: tipoExportacion,
-                  title: Text('Itinerario actual en JSON («${actual.nombre}»)'),
-                  subtitle: const Text('Para compartir este tramo'),
-                  onChanged: (v) => setStateDialog(() => tipoExportacion = v!),
+                _opcionRadio(
+                  seleccionado: tipoExportacion == 'actual_json',
+                  titulo: 'Itinerario actual en JSON («${actual.nombre}»)',
+                  subtitulo: 'Para compartir este tramo',
+                  onTap: () =>
+                      setStateDialog(() => tipoExportacion = 'actual_json'),
                 ),
-                RadioListTile<String>(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  value: 'todos_json',
-                  groupValue: tipoExportacion,
-                  title: Text(
-                      'Todos los itinerarios en JSON (${_lista.length} rutas)'),
-                  subtitle: const Text('Copia de seguridad completa'),
-                  onChanged: (v) => setStateDialog(() => tipoExportacion = v!),
+                _opcionRadio(
+                  seleccionado: tipoExportacion == 'todos_json',
+                  titulo:
+                      'Todos los itinerarios en JSON (${_lista.length} rutas)',
+                  subtitulo: 'Copia de seguridad completa',
+                  onTap: () =>
+                      setStateDialog(() => tipoExportacion = 'todos_json'),
                 ),
                 const Divider(),
                 const Text('2. Destino de guardado:',
                     style:
                         TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                RadioListTile<String>(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  value: 'local',
-                  groupValue: destino,
-                  title: const Text('Guardar en Descargas / carpeta local'),
-                  onChanged: (v) => setStateDialog(() => destino = v!),
+                _opcionRadio(
+                  seleccionado: destino == 'local',
+                  titulo: 'Guardar en Descargas / carpeta local',
+                  onTap: () => setStateDialog(() => destino = 'local'),
                 ),
-                RadioListTile<String>(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  value: 'telegram',
-                  groupValue: destino,
-                  title: const Text('Enviar archivo a mi Telegram'),
-                  onChanged: (v) => setStateDialog(() => destino = v!),
+                _opcionRadio(
+                  seleccionado: destino == 'telegram',
+                  titulo: 'Enviar archivo a Telegram',
+                  onTap: () => setStateDialog(() => destino = 'telegram'),
                 ),
               ],
             ),
@@ -1353,7 +2184,8 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
 
       if (tipo == 'actual_csv') {
         contenido = actual.toCsv();
-        nombreArchivo = '${nombreLimpio.isEmpty ? 'itinerario' : nombreLimpio}.csv';
+        nombreArchivo =
+            '${nombreLimpio.isEmpty ? 'itinerario' : nombreLimpio}.csv';
         ext = 'csv';
       } else if (tipo == 'actual_json') {
         contenido = const JsonEncoder.withIndent('  ').convert(actual.toJson());
@@ -1375,7 +2207,7 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
       if (destino == 'telegram') {
         if (widget.telegramToken.isEmpty || widget.telegramChatId.isEmpty) {
           throw Exception(
-              'Configura primero tu Token y Chat ID de Telegram en la pantalla principal.');
+              'Configura primero el Token y Chat ID de Telegram en Ajustes.');
         }
         await ServicioTelegram.enviarDocumentoItinerario(
           token: widget.telegramToken,
@@ -1435,7 +2267,7 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setStateDialog) => AlertDialog(
-          title: const Text('Añadir Punto al Itinerario'),
+          title: const Text('Añadir Ubicación al Itinerario'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1506,7 +2338,7 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
                     ),
                   ),
                 const Divider(height: 20),
-                const Text('2. Datos del punto kilométrico:',
+                const Text('2. Datos de la ubicación:',
                     style:
                         TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
@@ -1589,7 +2421,7 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
       appBar: AppBar(
         backgroundColor: const Color(0xFF0F2942),
         foregroundColor: Colors.white,
-        title: const Text('Itinerarios y Puntos'),
+        title: const Text('Itinerarios y Ubicaciones'),
         actions: [
           TextButton.icon(
             onPressed: () async {
@@ -1608,7 +2440,6 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
         padding: const EdgeInsets.all(14),
         child: Column(
           children: [
-            // Selector de itinerario + botones crear / borrar
             Row(
               children: [
                 Expanded(
@@ -1654,8 +2485,6 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
               ],
             ),
             const SizedBox(height: 10),
-
-            // Barra de Importar / Exportar archivos (.csv, .txt, .json)
             Row(
               children: [
                 Expanded(
@@ -1676,18 +2505,17 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
               ],
             ),
             const Divider(height: 20),
-
             if (actual != null) ...[
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Puntos ordenados (${actual.puntos.length}):',
+                  Text('Ubicaciones ordenadas (${actual.puntos.length}):',
                       style: const TextStyle(
                           fontWeight: FontWeight.bold, fontSize: 15)),
                   FilledButton.tonalIcon(
                     onPressed: _anadirPunto,
                     icon: const Icon(Icons.add_location_alt),
-                    label: const Text('Añadir punto'),
+                    label: const Text('Añadir'),
                   ),
                 ],
               ),
@@ -1713,7 +2541,6 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
                             horizontal: 8, vertical: 6),
                         child: Row(
                           children: [
-                            // Icono visible para arrastrar
                             ReorderableDragStartListener(
                               index: i,
                               child: const Padding(
@@ -1745,7 +2572,6 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
                                 ],
                               ),
                             ),
-                            // Minibotones subir / bajar
                             Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -1775,9 +2601,8 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
                               ],
                             ),
                             const SizedBox(width: 4),
-                            // Botón borrar con confirmación
                             IconButton(
-                              tooltip: 'Eliminar punto',
+                              tooltip: 'Eliminar ubicación',
                               icon: const Icon(Icons.close,
                                   color: Colors.red, size: 20),
                               onPressed: () => _confirmarEliminarPunto(i),

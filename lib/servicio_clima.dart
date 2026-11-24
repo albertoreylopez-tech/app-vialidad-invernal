@@ -1,138 +1,157 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'modelos.dart';
 
-enum NivelAlerta { verde, amarillo, naranja, rojo }
-
-class PrediccionPunto {
-  final PuntoRuta punto;
-  final double tempMinMadrugada;
-  final String horaFechaMin;
-  final double tempMaxJornada;
-  final String horaFechaMax;
-  final double rachaVientoMin;
-  final double lluviaHoraMinMm;
-  final double nieveHoraMinCm;
-  final int codigoWmoMin;
-  final String descripcionMeteoro;
-  final NivelAlerta nivelAlerta;
-
-  PrediccionPunto({
-    required this.punto,
-    required this.tempMinMadrugada,
-    required this.horaFechaMin,
-    required this.tempMaxJornada,
-    required this.horaFechaMax,
-    required this.rachaVientoMin,
-    required this.lluviaHoraMinMm,
-    required this.nieveHoraMinCm,
-    required this.codigoWmoMin,
-    required this.descripcionMeteoro,
-    required this.nivelAlerta,
-  });
-
-  Map<String, dynamic> toJson() => {
-        'punto': punto.toJson(),
-        'tempMinMadrugada': tempMinMadrugada,
-        'horaFechaMin': horaFechaMin,
-        'tempMaxJornada': tempMaxJornada,
-        'horaFechaMax': horaFechaMax,
-        'rachaVientoMin': rachaVientoMin,
-        'lluviaHoraMinMm': lluviaHoraMinMm,
-        'nieveHoraMinCm': nieveHoraMinCm,
-        'codigoWmoMin': codigoWmoMin,
-        'descripcionMeteoro': descripcionMeteoro,
-        'nivelAlerta': nivelAlerta.index,
-      };
-
-  factory PrediccionPunto.fromJson(Map<String, dynamic> json) {
-    final idx = (json['nivelAlerta'] as num?)?.toInt() ?? 0;
-    final safeIdx = (idx >= 0 && idx < NivelAlerta.values.length) ? idx : 0;
-
-    return PrediccionPunto(
-      punto: PuntoRuta.fromJson(json['punto'] as Map<String, dynamic>),
-      tempMinMadrugada: (json['tempMinMadrugada'] as num?)?.toDouble() ?? 0.0,
-      horaFechaMin: (json['horaFechaMin'] ?? '').toString(),
-      tempMaxJornada: (json['tempMaxJornada'] as num?)?.toDouble() ?? 0.0,
-      horaFechaMax: (json['horaFechaMax'] ?? '').toString(),
-      rachaVientoMin:
-          ((json['rachaVientoMin'] ?? json['rachaVientoMax'] ?? 0) as num)
-              .toDouble(),
-      lluviaHoraMinMm:
-          ((json['lluviaHoraMinMm'] ?? json['lluviaTotalMm'] ?? 0) as num)
-              .toDouble(),
-      nieveHoraMinCm:
-          ((json['nieveHoraMinCm'] ?? json['nieveTotalCm'] ?? 0) as num)
-              .toDouble(),
-      codigoWmoMin:
-          ((json['codigoWmoMin'] ?? json['codigoWmoCritico'] ?? 0) as num)
-              .toInt(),
-      descripcionMeteoro: (json['descripcionMeteoro'] ?? 'Sin datos').toString(),
-      nivelAlerta: NivelAlerta.values[safeIdx],
-    );
-  }
-}
-
-class ResultadoBusquedaLugar {
-  final String nombre;
-  final String region;
-  final double latitud;
-  final double longitud;
-
-  ResultadoBusquedaLugar({
-    required this.nombre,
-    required this.region,
-    required this.latitud,
-    required this.longitud,
-  });
-}
-
 class ServicioClima {
-  static String _formatearFechaHora(DateTime dt) {
-    final dia = dt.day.toString().padLeft(2, '0');
-    final mes = dt.month.toString().padLeft(2, '0');
-    final hora = dt.hour.toString().padLeft(2, '0');
-    final min = dt.minute.toString().padLeft(2, '0');
-    return '$dia/$mes $hora:$min';
+  static String _formatearFechaHumana(DateTime dt) {
+    final d = dt.day.toString().padLeft(2, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final y = dt.year.toString();
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$d/$m/$y a las $hh:$mm h';
   }
 
-  static int _prioridadWmo(int code) {
-    if ([56, 57, 66, 67].contains(code)) return 100; // Lluvia engelante
-    if ([71, 73, 75, 77, 85, 86].contains(code)) return 95; // Nieve
-    if (code == 48) return 90; // Niebla engelante / cencellada
-    if ([95, 96, 99].contains(code)) return 85; // Tormenta / Granizo
-    if ([63, 65, 81, 82].contains(code)) return 70; // Lluvia fuerte
-    if ([51, 53, 55, 61, 80].contains(code)) return 40; // Lluvia débil/moderada
-    if (code == 45) return 30; // Niebla
-    return 10; // Despejado / Nuboso
+  static String _horaCorta(DateTime dt) {
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
   }
 
-  static String _traducirWmo(int code) {
-    if ([56, 57, 66, 67].contains(code)) return 'LLUVIA ENGELANTE (Riesgo hielo)';
-    if ([71, 73, 75, 77, 85, 86].contains(code)) return 'NIEVE PREVISTA';
-    if (code == 48) return 'NIEBLA ENGELANTE (Cencellada)';
-    if ([96, 99].contains(code)) return 'TORMENTA CON GRANIZO';
-    if (code == 95) return 'TORMENTA ELÉCTRICA';
-    if ([63, 65, 81, 82].contains(code)) return 'LLUVIA FUERTE';
-    if ([51, 53, 55, 61, 80].contains(code)) return 'Lluvia / Llovizna';
-    if (code == 45) return 'Niebla';
-    if ([1, 2, 3].contains(code)) return 'Parcialmente nuboso';
-    return 'Cielo despejado';
+  static String? _formatearRangoHoras(DateTime? primera, DateTime? ultima) {
+    if (primera == null || ultima == null) return null;
+    if (primera == ultima) {
+      return 'a las ${_horaCorta(primera)} h';
+    }
+    return 'de ${_horaCorta(primera)} a ${_horaCorta(ultima)} h';
   }
 
-  static Future<PrediccionPunto> obtenerPrediccionPunto(PuntoRuta punto) async {
+  static bool _esNieve(int codigoWmo, double snowfallCm) {
+    return snowfallCm > 0.0 ||
+        codigoWmo == 71 ||
+        codigoWmo == 73 ||
+        codigoWmo == 75 ||
+        codigoWmo == 77 ||
+        codigoWmo == 85 ||
+        codigoWmo == 86;
+  }
+
+  static bool _esLluviaEngelante(int codigoWmo) {
+    return codigoWmo == 56 ||
+        codigoWmo == 57 ||
+        codigoWmo == 66 ||
+        codigoWmo == 67;
+  }
+
+  static bool _esCencellada(int codigoWmo) {
+    return codigoWmo == 48;
+  }
+
+  static int _severidadMeteoro(int codigoWmo, double snowfallCm) {
+    if (_esNieve(codigoWmo, snowfallCm)) return 5;
+    if (_esLluviaEngelante(codigoWmo)) return 4;
+    if (_esCencellada(codigoWmo)) return 3;
+    if (codigoWmo >= 51) return 2; // Lluvia, llovizna o tormenta
+    if (codigoWmo == 45) return 1; // Niebla
+    return 0;
+  }
+
+  static String _describirCodigoWmo(int codigo) {
+    switch (codigo) {
+      case 0:
+        return 'Despejado';
+      case 1:
+        return 'Mayormente despejado';
+      case 2:
+        return 'Parcialmente nuboso';
+      case 3:
+        return 'Cubierto';
+      case 45:
+        return 'Niebla';
+      case 48:
+        return 'Niebla engelante (cencellada)';
+      case 51:
+        return 'Llovizna débil';
+      case 53:
+        return 'Llovizna moderada';
+      case 55:
+        return 'Llovizna densa';
+      case 56:
+      case 57:
+        return 'Llovizna engelante';
+      case 61:
+        return 'Lluvia débil';
+      case 63:
+        return 'Lluvia moderada';
+      case 65:
+        return 'Lluvia fuerte';
+      case 66:
+      case 67:
+        return 'Lluvia engelante';
+      case 71:
+        return 'Nevada débil';
+      case 73:
+        return 'Nevada moderada';
+      case 75:
+        return 'Nevada intensa';
+      case 77:
+        return 'Granizo fino / nieve granulada';
+      case 80:
+      case 81:
+      case 82:
+        return 'Chubascos de lluvia';
+      case 85:
+      case 86:
+        return 'Chubascos de nieve';
+      case 95:
+        return 'Tormenta';
+      case 96:
+      case 99:
+        return 'Tormenta con granizo';
+      default:
+        return 'Variable (código $codigo)';
+    }
+  }
+
+  static Future<PrediccionPunto> obtenerPrediccionPunto(
+    PuntoRuta punto,
+    ConfiguracionVialidad config,
+  ) async {
     final uri = Uri.parse(
       'https://api.open-meteo.com/v1/forecast'
       '?latitude=${punto.latitud}'
       '&longitude=${punto.longitud}'
-      '&hourly=temperature_2m,precipitation,snowfall,weather_code,wind_gusts_10m'
-      '&timezone=Europe%2FMadrid'
-      '&forecast_days=2',
+      '&hourly=temperature_2m,rain,snowfall,weather_code,wind_gusts_10m'
+      '&timezone=auto'
+      '&forecast_days=3',
     );
 
-    final respuesta = await http.get(uri).timeout(const Duration(seconds: 15));
+    http.Response respuesta;
+    try {
+      respuesta = await http.get(uri).timeout(const Duration(seconds: 15));
+    } on TimeoutException {
+      throw Exception(
+        'Tiempo de espera agotado: el servidor de Open-Meteo no responde (posible saturación).',
+      );
+    } on SocketException {
+      throw Exception(
+        'Sin conexión a internet comprobada o red bloqueada.',
+      );
+    } catch (e) {
+      throw Exception('Error de red al consultar Open-Meteo: $e');
+    }
+
+    if (respuesta.statusCode == 429) {
+      throw Exception(
+        'Error 429: límite diario de consultas gratuitas de Open-Meteo superado. Prueba con datos móviles.',
+      );
+    }
     if (respuesta.statusCode != 200) {
-      throw Exception('Error Open-Meteo (${respuesta.statusCode}) en ${punto.nombre}');
+      throw Exception(
+        'Error del servidor meteorológico (HTTP ${respuesta.statusCode}).',
+      );
     }
 
     final datos = jsonDecode(respuesta.body) as Map<String, dynamic>;
@@ -140,139 +159,175 @@ class ServicioClima {
 
     final tiempos = (hourly['time'] as List<dynamic>).cast<String>();
     final temps = (hourly['temperature_2m'] as List<dynamic>)
-        .map((e) => (e as num).toDouble())
+        .map((e) => (e as num?)?.toDouble() ?? 0.0)
         .toList();
-    final lluvias = (hourly['precipitation'] as List<dynamic>)
-        .map((e) => (e as num).toDouble())
+    final lluvias = (hourly['rain'] as List<dynamic>)
+        .map((e) => (e as num?)?.toDouble() ?? 0.0)
         .toList();
     final nieves = (hourly['snowfall'] as List<dynamic>)
-        .map((e) => (e as num).toDouble())
+        .map((e) => (e as num?)?.toDouble() ?? 0.0)
         .toList();
     final codigos = (hourly['weather_code'] as List<dynamic>)
-        .map((e) => (e as num).toInt())
+        .map((e) => (e as num?)?.toInt() ?? 0)
         .toList();
     final rachas = (hourly['wind_gusts_10m'] as List<dynamic>)
-        .map((e) => (e as num).toDouble())
+        .map((e) => (e as num?)?.toDouble() ?? 0.0)
         .toList();
 
     final ahora = DateTime.now();
-    final DateTime fechaObjetivo = ahora.hour < 9
-        ? DateTime(ahora.year, ahora.month, ahora.day)
-        : DateTime(ahora.year, ahora.month, ahora.day).add(const Duration(days: 1));
+    final inicioVentana =
+        DateTime(ahora.year, ahora.month, ahora.day, config.horaInicio);
+    final finVentana =
+        DateTime(ahora.year, ahora.month, ahora.day + 1, config.horaFin);
+    final finJornada24h = inicioVentana.add(const Duration(hours: 24));
 
-    final inicioNoche = fechaObjetivo.subtract(const Duration(hours: 2)); // 22:00 víspera
-    final finMadrugada = fechaObjetivo.add(const Duration(hours: 9)); // 09:00 madrugada
-    final inicioDia = fechaObjetivo; // 00:00 jornada
-    final finDia = fechaObjetivo.add(const Duration(hours: 23)); // 23:00 jornada
+    int? idxMin;
+    double tempMin = double.infinity;
+    int severidadEnMin = -1;
 
-    bool encontradaMin = false;
-    double minTemp = 999.0;
-    String horaMin = '';
-    int codigoHoraMin = 0;
-    double rachaHoraMin = 0.0;
-    double lluviaHoraMin = 0.0;
-    double nieveHoraMin = 0.0;
+    int? idxMax;
+    double tempMax = double.negativeInfinity;
 
-    double maxTemp = -999.0;
-    String horaMax = '';
+    // Escaneo de fenómenos críticos en toda la franja horaria
+    DateTime? primeraNieve;
+    DateTime? ultimaNieve;
+    double nieveTotalFranja = 0.0;
+
+    DateTime? primeraLluviaEng;
+    DateTime? ultimaLluviaEng;
+
+    DateTime? primeraCencellada;
+    DateTime? ultimaCencellada;
 
     for (int i = 0; i < tiempos.length; i++) {
       final dt = DateTime.parse(tiempos[i]);
 
-      // Ventana nocturna y madrugada (22:00 a 09:00)
-      if (!dt.isBefore(inicioNoche) && !dt.isAfter(finMadrugada)) {
-        final t = temps[i];
-        final esMasFria = !encontradaMin || (t < minTemp - 0.001);
-        final esEmpateMasAdverso = encontradaMin &&
-            ((t - minTemp).abs() <= 0.001) &&
-            (_prioridadWmo(codigos[i]) > _prioridadWmo(codigoHoraMin));
+      // 1. Análisis de la franja nocturna / madrugada configurada
+      final dentroDeFranja =
+          !dt.isBefore(inicioVentana) && !dt.isAfter(finVentana);
 
-        if (esMasFria || esEmpateMasAdverso) {
-          encontradaMin = true;
-          minTemp = t;
-          horaMin = _formatearFechaHora(dt);
-          codigoHoraMin = codigos[i];
-          rachaHoraMin = rachas[i];
-          lluviaHoraMin = lluvias[i];
-          nieveHoraMin = nieves[i];
+      if (dentroDeFranja) {
+        final t = temps[i];
+        final cod = codigos[i];
+        final snow = nieves[i];
+        final sev = _severidadMeteoro(cod, snow);
+
+        // Buscar mínima (en empate térmico, prioriza el meteoro más adverso)
+        if (t < tempMin - 0.05 ||
+            ((t - tempMin).abs() <= 0.05 && sev > severidadEnMin)) {
+          tempMin = t;
+          idxMin = i;
+          severidadEnMin = sev;
+        }
+
+        // Registrar ventana envolvente de nieve
+        if (_esNieve(cod, snow)) {
+          primeraNieve ??= dt;
+          ultimaNieve = dt;
+          nieveTotalFranja += snow;
+        }
+
+        // Registrar ventana envolvente de lluvia engelante
+        if (_esLluviaEngelante(cod)) {
+          primeraLluviaEng ??= dt;
+          ultimaLluviaEng = dt;
+        }
+
+        // Registrar ventana envolvente de cencellada
+        if (_esCencellada(cod)) {
+          primeraCencellada ??= dt;
+          ultimaCencellada = dt;
         }
       }
 
-      // Ventana diurna para temperatura máxima de la jornada
-      if (!dt.isBefore(inicioDia) && !dt.isAfter(finDia)) {
-        if (temps[i] > maxTemp) {
-          maxTemp = temps[i];
-          horaMax = _formatearFechaHora(dt);
-        }
+      // 2. Máxima de las 24 horas siguientes al inicio de la franja
+      final dentroDe24h =
+          !dt.isBefore(inicioVentana) && !dt.isAfter(finJornada24h);
+      if (dentroDe24h && temps[i] > tempMax) {
+        tempMax = temps[i];
+        idxMax = i;
       }
     }
 
-    final double tempMinFinal = encontradaMin ? minTemp : 0.0;
-    final bool hayNieve =
-        [71, 73, 75, 77, 85, 86].contains(codigoHoraMin) || nieveHoraMin > 0.0;
-    final bool hayEngelanteOCencellada =
-        [56, 57, 66, 67, 48].contains(codigoHoraMin);
-    final bool hayGranizo = [96, 99].contains(codigoHoraMin);
+    // Respaldo de seguridad si por algún motivo no hubiera horas en la ventana
+    final iMin = idxMin ?? 0;
+    final iMax = idxMax ?? 0;
 
-    // Rangos operativos:
-    // Rojo: < -5.0 °C o nieve / lluvia engelante / cencellada / granizo en esa hora
-    // Naranja: -5.0 °C <= T < 0.1 °C
-    // Amarillo: 0.1 °C <= T <= 2.0 °C
-    // Verde: T > 2.0 °C
-    NivelAlerta alerta;
-    if (tempMinFinal < -5.0 ||
-        hayNieve ||
-        hayEngelanteOCencellada ||
-        hayGranizo) {
-      alerta = NivelAlerta.rojo;
-    } else if (tempMinFinal < 0.1) {
-      alerta = NivelAlerta.naranja;
-    } else if (tempMinFinal <= 2.0) {
-      alerta = NivelAlerta.amarillo;
+    final rangoNieve = _formatearRangoHoras(primeraNieve, ultimaNieve);
+    final rangoLluviaEng =
+        _formatearRangoHoras(primeraLluviaEng, ultimaLluviaEng);
+    final rangoCencellada =
+        _formatearRangoHoras(primeraCencellada, ultimaCencellada);
+
+    final hayFenomenoCritico = rangoNieve != null ||
+        rangoLluviaEng != null ||
+        rangoCencellada != null;
+
+    // Semáforo personalizable (fenómenos críticos siempre fuerzan Rojo)
+    final NivelAlerta nivel;
+    if (hayFenomenoCritico) {
+      nivel = NivelAlerta.rojo;
+    } else if (temps[iMin] > config.umbralVerdeAmarillo) {
+      nivel = NivelAlerta.verde;
+    } else if (temps[iMin] > config.umbralAmarilloNaranja) {
+      nivel = NivelAlerta.amarillo;
+    } else if (temps[iMin] >= config.umbralNaranjaRojo) {
+      nivel = NivelAlerta.naranja;
     } else {
-      alerta = NivelAlerta.verde;
+      nivel = NivelAlerta.rojo;
     }
 
     return PrediccionPunto(
       punto: punto,
-      tempMinMadrugada: tempMinFinal,
-      horaFechaMin: horaMin,
-      tempMaxJornada: maxTemp == -999.0 ? 0.0 : maxTemp,
-      horaFechaMax: horaMax,
-      rachaVientoMin: rachaHoraMin,
-      lluviaHoraMinMm: double.parse(lluviaHoraMin.toStringAsFixed(1)),
-      nieveHoraMinCm: double.parse(nieveHoraMin.toStringAsFixed(1)),
-      codigoWmoMin: codigoHoraMin,
-      descripcionMeteoro: _traducirWmo(codigoHoraMin),
-      nivelAlerta: alerta,
+      tempMinMadrugada: temps[iMin],
+      horaFechaMin: _formatearFechaHumana(DateTime.parse(tiempos[iMin])),
+      tempMaxJornada: temps[iMax],
+      horaFechaMax: _formatearFechaHumana(DateTime.parse(tiempos[iMax])),
+      descripcionMeteoro: _describirCodigoWmo(codigos[iMin]),
+      rachaVientoMin: rachas[iMin],
+      lluviaHoraMinMm: double.parse(lluvias[iMin].toStringAsFixed(1)),
+      nieveHoraMinCm: double.parse(nieves[iMin].toStringAsFixed(1)),
+      nivelAlerta: nivel,
+      rangoNieve: rangoNieve,
+      nieveTotalFranjaCm: double.parse(nieveTotalFranja.toStringAsFixed(1)),
+      rangoLluviaEngelante: rangoLluviaEng,
+      rangoCencellada: rangoCencellada,
     );
   }
 
   static Future<List<ResultadoBusquedaLugar>> buscarLugarPorNombre(
-      String consulta) async {
-    if (consulta.trim().length < 2) return [];
+    String consulta,
+  ) async {
+    final limpio = consulta.trim();
+    if (limpio.isEmpty) return [];
+
     final uri = Uri.parse(
       'https://geocoding-api.open-meteo.com/v1/search'
-      '?name=${Uri.encodeComponent(consulta.trim())}'
-      '&count=5&language=es&format=json',
+      '?name=${Uri.encodeComponent(limpio)}&count=6&language=es&format=json',
     );
-    final res = await http.get(uri).timeout(const Duration(seconds: 10));
-    if (res.statusCode != 200) return [];
 
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
-    final results = data['results'] as List<dynamic>?;
-    if (results == null) return [];
+    try {
+      final respuesta = await http.get(uri).timeout(const Duration(seconds: 10));
+      if (respuesta.statusCode != 200) return [];
 
-    return results.map((item) {
-      final m = item as Map<String, dynamic>;
-      final admin = m['admin1'] ?? '';
-      final country = m['country'] ?? '';
-      return ResultadoBusquedaLugar(
-        nombre: m['name'] as String,
-        region: '$admin ($country)',
-        latitud: (m['latitude'] as num).toDouble(),
-        longitud: (m['longitude'] as num).toDouble(),
-      );
-    }).toList();
+      final json = jsonDecode(respuesta.body) as Map<String, dynamic>;
+      final resultados = json['results'] as List<dynamic>?;
+      if (resultados == null) return [];
+
+      return resultados.map((item) {
+        final mapa = item as Map<String, dynamic>;
+        final admin1 = (mapa['admin1'] ?? '').toString();
+        final pais = (mapa['country'] ?? '').toString();
+        final region = [admin1, pais].where((s) => s.isNotEmpty).join(', ');
+        return ResultadoBusquedaLugar(
+          nombre: (mapa['name'] ?? '').toString(),
+          region: region,
+          latitud: (mapa['latitude'] as num).toDouble(),
+          longitud: (mapa['longitude'] as num).toDouble(),
+        );
+      }).toList();
+    } catch (_) {
+      return [];
+    }
   }
 }
