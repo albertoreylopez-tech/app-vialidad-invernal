@@ -1,4 +1,4 @@
-\# ❄️ Vialidad Invernal (v3.0)
+❄️ Vialidad Invernal (v3.0)
 
 
 
@@ -10,7 +10,7 @@ Permite supervisar previsiones meteorológicas hiperlocales por coordenadas exac
 
 
 
-> \*\*Proyecto educativo:\*\* Esta aplicación ha sido diseñada y desarrollada mediante programación asistida por Inteligencia Artificial como caso de estudio abierto sobre la creación de herramientas técnicas reales para conservación de carreteras.
+Proyecto educativo: Esta aplicación ha sido diseñada y desarrollada mediante programación asistida por Inteligencia Artificial como caso de estudio abierto sobre la creación de herramientas técnicas reales para conservación de carreteras.
 
 
 
@@ -18,7 +18,7 @@ Permite supervisar previsiones meteorológicas hiperlocales por coordenadas exac
 
 
 
-\## 🚀 Funcionalidades principales
+\🚀 Funcionalidades principales
 
 
 
