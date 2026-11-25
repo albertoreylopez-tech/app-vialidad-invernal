@@ -1798,7 +1798,7 @@ class PantallaAyuda extends StatelessWidget {
                 _seccion(
                   'Autoría y licencia de código abierto',
                   '(c) Alberto Rey López - Jefe Coex AB-01\n\n'
-                  'Esta aplicación se distribuye bajo licencia de código abierto (Open Source). Su código fuente es público y puede ser utilizado, modificado y adaptado libremente por cualquier usuario, servicio de conservación o entidad, siempre que se cite expresamente al creador de la idea primigenia.',
+                  'Esta aplicación se distribuye bajo licencia de código abierto (Open Source) alojada en https://github.com/albertoreylopez-tech/app-vialidad-invernal . Su código fuente es público y puede ser utilizado, modificado y adaptado libremente por cualquier usuario, servicio de conservación o entidad, siempre que se cite expresamente al creador de la idea primigenia.',
                 ),
               ],
             ),
