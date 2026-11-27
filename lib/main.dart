@@ -7,7 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'grafica_clima.dart';
 import 'modelos.dart';
+import 'pantalla_ayuda.dart';
 import 'servicio_clima.dart';
 import 'servicio_telegram.dart';
 
@@ -55,8 +57,8 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
   bool _enviandoTelegram = false;
   String _estadoEnvio = '';
 
-  // Estado temporal para renderizar cada lámina de 2 ubicaciones antes de capturarla
-  List<PrediccionPunto> _puntosLaminaCaptura = [];
+  // Estado temporal para renderizar cada lámina (1 ubicación por imagen) antes de capturarla
+  PrediccionPunto? _puntoLaminaCaptura;
   int _paginaCapturaActual = 1;
   int _totalPaginasCaptura = 1;
 
@@ -159,7 +161,8 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
 
   Future<void> _guardarConfiguracion(ConfiguracionVialidad nuevaConfig) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('config_vialidad_v3', jsonEncode(nuevaConfig.toJson()));
+    await prefs.setString(
+        'config_vialidad_v3', jsonEncode(nuevaConfig.toJson()));
     setState(() => _config = nuevaConfig);
     await _consultarMeteorologia();
   }
@@ -177,8 +180,8 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     });
 
     final prefs = await SharedPreferences.getInstance();
-    final cacheKey = 'cache_clima_${actual.id}';
-    final cacheHoraKey = 'cache_hora_${actual.id}';
+    final cacheKey = 'cache_clima_v4_${actual.id}';
+    final cacheHoraKey = 'cache_hora_v4_${actual.id}';
 
     try {
       final futuros = actual.puntos
@@ -219,8 +222,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               duration: const Duration(seconds: 6),
-              content: Text(
-                  'Modo OFFLINE (caché): $motivo'),
+              content: Text('Modo OFFLINE (caché): $motivo'),
               backgroundColor: Colors.orange.shade800,
             ),
           );
@@ -251,15 +253,6 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
       case NivelAlerta.verde:
         return '🟢';
     }
-  }
-
-  List<List<PrediccionPunto>> _dividirEnPares(List<PrediccionPunto> lista) {
-    final List<List<PrediccionPunto>> pares = [];
-    for (int i = 0; i < lista.length; i += 2) {
-      final fin = (i + 2 > lista.length) ? lista.length : i + 2;
-      pares.add(lista.sublist(i, fin));
-    }
-    return pares;
   }
 
   List<String> _generarBloquesTexto() {
@@ -294,7 +287,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
       estadoGlobal = '🟢 Sin alertas de helada ni nieve';
     }
 
-    const int puntosPorMensaje = 30;
+    const int puntosPorMensaje = 20;
     final int totalBloques = (_predicciones.length / puntosPorMensaje).ceil();
     final List<String> bloques = [];
 
@@ -333,21 +326,35 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
 
         sb.writeln('${_iconoAlerta(p.nivelAlerta)} ${p.punto.nombre}');
         sb.writeln(
-            '   • Mín: ${p.tempMinMadrugada.toStringAsFixed(1)}°C (${p.horaFechaMin}) | Máx: ${p.tempMaxJornada.toStringAsFixed(1)}°C');
+            '   • Mín: ${p.tempMinMadrugada.toStringAsFixed(1)}°C (${p.horaFechaMin}) | HR: ${p.humedadRelativaMin}% | P. Rocío: ${p.puntoRocioMin.toStringAsFixed(1)}°C');
         sb.writeln(
             '   • Prev. $horaCorta: ${p.descripcionMeteoro} | Viento: ${p.rachaVientoMin.round()} km/h$precip');
         if (p.rangoNieve != null) {
           final acum = p.nieveTotalFranjaCm > 0
               ? ' (Acum.: ${p.nieveTotalFranjaCm} cm)'
               : '';
-          sb.writeln('   • ⚠️ Nieve en franja: ${p.rangoNieve}$acum');
+          sb.writeln('   • ❄️ Nieve: ${p.rangoNieve}$acum');
         }
         if (p.rangoLluviaEngelante != null) {
-          sb.writeln(
-              '   • ⚠️ Lluvia engelante: ${p.rangoLluviaEngelante}');
+          sb.writeln('   • 🧊 Lluvia engelante: ${p.rangoLluviaEngelante}');
         }
         if (p.rangoCencellada != null) {
-          sb.writeln('   • ⚠️ Cencellada: ${p.rangoCencellada}');
+          sb.writeln('   • 🌫️ Cencellada: ${p.rangoCencellada}');
+        }
+        if (p.rangoHeladaHumeda != null) {
+          final hrTxt = p.hrMaxHeladaHumeda != null
+              ? ' (HR máx. ${p.hrMaxHeladaHumeda}%)'
+              : '';
+          sb.writeln('   • 🥶 Helada húmeda: ${p.rangoHeladaHumeda}$hrTxt');
+        }
+        if (p.rangoHeladaSeca != null) {
+          sb.writeln('   • ❄️ Helada seca: ${p.rangoHeladaSeca}');
+        }
+        if (p.rangoEscarcha != null) {
+          sb.writeln('   • ⚠️ Escarcha (firme frío): ${p.rangoEscarcha}');
+        }
+        if (p.inicioRiesgoTexto != null) {
+          sb.writeln('   • ⏰ Inicio estimado de riesgo: ${p.inicioRiesgoTexto}');
         }
       }
 
@@ -369,7 +376,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
           p.nivelAlerta == NivelAlerta.naranja ||
           p.nivelAlerta == NivelAlerta.rojo,
     );
-    final int totalFotos = (_predicciones.length / 2).ceil();
+    final int totalFotos = _predicciones.length;
 
     showDialog(
       context: context,
@@ -470,8 +477,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
   }
 
   Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
-    final pares = _dividirEnPares(_predicciones);
-    final totalPags = pares.length;
+    final totalPags = _predicciones.length;
 
     setState(() {
       _enviandoTelegram = true;
@@ -486,7 +492,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
       if (incluirFotos) {
         for (int i = 0; i < totalPags; i++) {
           setState(() {
-            _puntosLaminaCaptura = pares[i];
+            _puntoLaminaCaptura = _predicciones[i];
             _paginaCapturaActual = i + 1;
             _totalPaginasCaptura = totalPags;
             _estadoEnvio = 'Generando imagen ${i + 1} de $totalPags...';
@@ -826,7 +832,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
 
     return Stack(
       children: [
-        // Capa oculta de ancho fijo (420 px) para capturar láminas de 2 ubicaciones
+        // Capa oculta de ancho fijo (420 px) para capturar láminas (1 ubicación por imagen)
         Positioned(
           left: 0,
           top: 0,
@@ -840,7 +846,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
                 ultimaActualizacion: _ultimaActualizacion,
                 textoFranja: textoFranja,
                 modoOffline: _modoOffline,
-                puntos: _puntosLaminaCaptura,
+                punto: _puntoLaminaCaptura,
                 paginaActual: _paginaCapturaActual,
                 totalPaginas: _totalPaginasCaptura,
               ),
@@ -934,7 +940,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
                               modoOffline: _modoOffline,
                               textoPaginacion: _predicciones.isEmpty
                                   ? null
-                                  : '${_predicciones.length} ubic. • ${(_predicciones.length / 2).ceil()} lámina(s)',
+                                  : '${_predicciones.length} ubic. • ${_predicciones.length} lámina(s)',
                             ),
                             const SizedBox(height: 10),
                             if (_predicciones.isEmpty)
@@ -952,7 +958,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
                       ),
               ),
 
-              // Botón inferior de envío a Telegram (abre selector Solo Texto / Fotos + Texto)
+              // Botón inferior de envío a Telegram
               SafeArea(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -965,10 +971,11 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12)),
                       ),
-                      onPressed:
-                          (_cargando || _enviandoTelegram || _predicciones.isEmpty)
-                              ? null
-                              : _mostrarSelectorEnvioTelegram,
+                      onPressed: (_cargando ||
+                              _enviandoTelegram ||
+                              _predicciones.isEmpty)
+                          ? null
+                          : _mostrarSelectorEnvioTelegram,
                       icon: _enviandoTelegram
                           ? const SizedBox(
                               width: 20,
@@ -1096,7 +1103,7 @@ class _LaminaInfografiaExportable extends StatelessWidget {
   final String ultimaActualizacion;
   final String textoFranja;
   final bool modoOffline;
-  final List<PrediccionPunto> puntos;
+  final PrediccionPunto? punto;
   final int paginaActual;
   final int totalPaginas;
 
@@ -1105,15 +1112,13 @@ class _LaminaInfografiaExportable extends StatelessWidget {
     required this.ultimaActualizacion,
     required this.textoFranja,
     required this.modoOffline,
-    required this.puntos,
+    required this.punto,
     required this.paginaActual,
     required this.totalPaginas,
   });
 
   @override
   Widget build(BuildContext context) {
-    final bool esPrimeraPagina = paginaActual == 1;
-
     return Container(
       color: const Color(0xFFF0F4F8),
       padding: const EdgeInsets.all(10),
@@ -1121,50 +1126,15 @@ class _LaminaInfografiaExportable extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (esPrimeraPagina) ...[
-            _CabeceraCompletaInfografia(
-              nombreItinerario: nombreItinerario,
-              ultimaActualizacion: ultimaActualizacion,
-              textoFranja: textoFranja,
-              modoOffline: modoOffline,
-              textoPaginacion: 'Pág. $paginaActual/$totalPaginas',
-            ),
-            const SizedBox(height: 10),
-          ],
-          ...puntos.map((pred) => _TarjetaPuntoClima(prediccion: pred)),
-          if (!esPrimeraPagina)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: const Color(0xFF0F2942),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Text(
-                      '🛣️ $nombreItinerario',
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Pág. $paginaActual/$totalPaginas',
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          _CabeceraCompletaInfografia(
+            nombreItinerario: nombreItinerario,
+            ultimaActualizacion: ultimaActualizacion,
+            textoFranja: textoFranja,
+            modoOffline: modoOffline,
+            textoPaginacion: 'Pág. $paginaActual/$totalPaginas',
+          ),
+          const SizedBox(height: 10),
+          if (punto != null) _TarjetaPuntoClima(prediccion: punto!),
         ],
       ),
     );
@@ -1234,15 +1204,17 @@ class _TarjetaPuntoClima extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Título y etiqueta de alerta
           Row(
             children: [
               Expanded(
                 child: Text(
                   prediccion.punto.nombre,
                   style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 15),
+                      fontWeight: FontWeight.bold, fontSize: 15.5),
                 ),
               ),
+              const SizedBox(width: 6),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
@@ -1261,16 +1233,20 @@ class _TarjetaPuntoClima extends StatelessWidget {
             ],
           ),
           const Divider(height: 14),
+
+          // Bloque térmico principal: Mínima, Humedad (HR) y Punto de Rocío
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
+                flex: 5,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
                       'MÍNIMA MADRUGADA',
                       style: TextStyle(
-                          fontSize: 10,
+                          fontSize: 9.5,
                           color: Colors.black54,
                           fontWeight: FontWeight.w600),
                     ),
@@ -1287,34 +1263,53 @@ class _TarjetaPuntoClima extends StatelessWidget {
                     Text(
                       prediccion.horaFechaMin,
                       style:
-                          const TextStyle(fontSize: 11, color: Colors.black54),
+                          const TextStyle(fontSize: 10.5, color: Colors.black54),
                     ),
                   ],
                 ),
               ),
               Expanded(
+                flex: 3,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'MÁXIMA JORNADA',
+                      'HUMEDAD (HR)',
                       style: TextStyle(
-                          fontSize: 10,
+                          fontSize: 9.5,
                           color: Colors.black54,
                           fontWeight: FontWeight.w600),
                     ),
                     Text(
-                      '${prediccion.tempMaxJornada.toStringAsFixed(1)} °C',
+                      '${prediccion.humedadRelativaMin}%',
                       style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.black87,
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0F2942),
                       ),
                     ),
+                  ],
+                ),
+              ),
+              Expanded(
+                flex: 3,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'P. ROCÍO',
+                      style: TextStyle(
+                          fontSize: 9.5,
+                          color: Colors.black54,
+                          fontWeight: FontWeight.w600),
+                    ),
                     Text(
-                      prediccion.horaFechaMax,
-                      style:
-                          const TextStyle(fontSize: 11, color: Colors.black54),
+                      '${prediccion.puntoRocioMin.toStringAsFixed(1)} °C',
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0F2942),
+                      ),
                     ),
                   ],
                 ),
@@ -1322,6 +1317,8 @@ class _TarjetaPuntoClima extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
+
+          // Previsión en la hora mínima
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
@@ -1361,52 +1358,116 @@ class _TarjetaPuntoClima extends StatelessWidget {
               ],
             ),
           ),
-          if (prediccion.tieneFenomenosCriticos) ...[
-            const SizedBox(height: 6),
+
+          // Minigráfica técnica nocturna
+          if (prediccion.datosHorarios.length >= 2) ...[
+            const SizedBox(height: 10),
+            GraficaClimaNocturno(datos: prediccion.datosHorarios),
+          ],
+
+          // Cronograma de riesgos en la franja
+          if (prediccion.tieneAlgunRiesgo) ...[
+            const SizedBox(height: 10),
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: const Color(0xFFFFEBEE),
+                color: prediccion.tieneFenomenosCriticos
+                    ? const Color(0xFFFFEBEE)
+                    : const Color(0xFFF5F8FB),
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFFEF9A9A)),
+                border: Border.all(
+                  color: prediccion.tieneFenomenosCriticos
+                      ? const Color(0xFFEF9A9A)
+                      : const Color(0xFFDDE5ED),
+                ),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (prediccion.rangoNieve != null)
-                    Text(
-                      '⚠️ Nieve en franja: ${prediccion.rangoNieve}'
-                      '${prediccion.nieveTotalFranjaCm > 0 ? " (Acum.: ${prediccion.nieveTotalFranjaCm} cm)" : ""}',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFFB71C1C),
-                      ),
+                    _LineaRiesgo(
+                      texto:
+                          '❄️ Nieve: ${prediccion.rangoNieve}${prediccion.nieveTotalFranjaCm > 0 ? " (Acum.: ${prediccion.nieveTotalFranjaCm} cm)" : ""}',
+                      critico: true,
                     ),
                   if (prediccion.rangoLluviaEngelante != null)
-                    Text(
-                      '⚠️ Lluvia engelante: ${prediccion.rangoLluviaEngelante}',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFFB71C1C),
-                      ),
+                    _LineaRiesgo(
+                      texto:
+                          '🧊 Lluvia engelante: ${prediccion.rangoLluviaEngelante}',
+                      critico: true,
                     ),
                   if (prediccion.rangoCencellada != null)
-                    Text(
-                      '⚠️ Cencellada: ${prediccion.rangoCencellada}',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFFB71C1C),
-                      ),
+                    _LineaRiesgo(
+                      texto: '🌫️ Cencellada: ${prediccion.rangoCencellada}',
+                      critico: true,
+                    ),
+                  if (prediccion.rangoHeladaHumeda != null)
+                    _LineaRiesgo(
+                      texto:
+                          '🥶 Helada húmeda: ${prediccion.rangoHeladaHumeda}${prediccion.hrMaxHeladaHumeda != null ? " (HR máx. ${prediccion.hrMaxHeladaHumeda}%)" : ""}',
+                      critico: false,
+                    ),
+                  if (prediccion.rangoHeladaSeca != null)
+                    _LineaRiesgo(
+                      texto: '❄️ Helada seca: ${prediccion.rangoHeladaSeca}',
+                      critico: false,
+                    ),
+                  if (prediccion.rangoEscarcha != null)
+                    _LineaRiesgo(
+                      texto:
+                          '⚠️ Escarcha (firme frío): ${prediccion.rangoEscarcha}',
+                      critico: false,
                     ),
                 ],
               ),
             ),
           ],
+
+          // Pie destacado: Inicio estimado de riesgo
+          if (prediccion.inicioRiesgoTexto != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF3E0),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFFFCC80)),
+              ),
+              child: Text(
+                '⏰ Inicio estimado de riesgo: ${prediccion.inicioRiesgoTexto}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFFBF360C),
+                ),
+              ),
+            ),
+          ],
         ],
+      ),
+    );
+  }
+}
+
+class _LineaRiesgo extends StatelessWidget {
+  final String texto;
+  final bool critico;
+
+  const _LineaRiesgo({required this.texto, required this.critico});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
+      child: Text(
+        texto,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: critico ? FontWeight.bold : FontWeight.w600,
+          color: critico ? const Color(0xFFB71C1C) : const Color(0xFF263238),
+        ),
       ),
     );
   }
@@ -1442,6 +1503,13 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
   late TextEditingController _amarilloNaranjaCtrl;
   late TextEditingController _naranjaRojoCtrl;
 
+  // Nuevos parámetros v4.0
+  late TextEditingController _hrHumedaCtrl;
+  late TextEditingController _tempSupEscarchaCtrl;
+  late TextEditingController _tempInfHeladaSecaCtrl;
+  late TextEditingController _margenRocioCtrl;
+  late TextEditingController _lluviaPreviaCtrl;
+
   @override
   void initState() {
     super.initState();
@@ -1453,6 +1521,17 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
         text: widget.configActual.umbralAmarilloNaranja.toStringAsFixed(1));
     _naranjaRojoCtrl = TextEditingController(
         text: widget.configActual.umbralNaranjaRojo.toStringAsFixed(1));
+
+    _hrHumedaCtrl = TextEditingController(
+        text: widget.configActual.umbralHrHumeda.toString());
+    _tempSupEscarchaCtrl = TextEditingController(
+        text: widget.configActual.tempSupEscarcha.toStringAsFixed(1));
+    _tempInfHeladaSecaCtrl = TextEditingController(
+        text: widget.configActual.tempInfHeladaSeca.toStringAsFixed(1));
+    _margenRocioCtrl = TextEditingController(
+        text: widget.configActual.margenPuntoRocio.toStringAsFixed(1));
+    _lluviaPreviaCtrl = TextEditingController(
+        text: widget.configActual.lluviaPreviaMm.toStringAsFixed(1));
   }
 
   @override
@@ -1460,21 +1539,43 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
     _verdeAmarilloCtrl.dispose();
     _amarilloNaranjaCtrl.dispose();
     _naranjaRojoCtrl.dispose();
+    _hrHumedaCtrl.dispose();
+    _tempSupEscarchaCtrl.dispose();
+    _tempInfHeladaSecaCtrl.dispose();
+    _margenRocioCtrl.dispose();
+    _lluviaPreviaCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _guardarParametros() async {
-    final va = double.tryParse(
-        _verdeAmarilloCtrl.text.replaceAll(',', '.').trim());
-    final an = double.tryParse(
-        _amarilloNaranjaCtrl.text.replaceAll(',', '.').trim());
-    final nr = double.tryParse(
-        _naranjaRojoCtrl.text.replaceAll(',', '.').trim());
+    final va =
+        double.tryParse(_verdeAmarilloCtrl.text.replaceAll(',', '.').trim());
+    final an =
+        double.tryParse(_amarilloNaranjaCtrl.text.replaceAll(',', '.').trim());
+    final nr =
+        double.tryParse(_naranjaRojoCtrl.text.replaceAll(',', '.').trim());
 
-    if (va == null || an == null || nr == null) {
+    final hrHum = int.tryParse(_hrHumedaCtrl.text.trim());
+    final tSup =
+        double.tryParse(_tempSupEscarchaCtrl.text.replaceAll(',', '.').trim());
+    final tInf = double.tryParse(
+        _tempInfHeladaSecaCtrl.text.replaceAll(',', '.').trim());
+    final margenRocio =
+        double.tryParse(_margenRocioCtrl.text.replaceAll(',', '.').trim());
+    final lluviaPrev =
+        double.tryParse(_lluviaPreviaCtrl.text.replaceAll(',', '.').trim());
+
+    if (va == null ||
+        an == null ||
+        nr == null ||
+        hrHum == null ||
+        tSup == null ||
+        tInf == null ||
+        margenRocio == null ||
+        lluviaPrev == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Introduce valores numéricos válidos para los umbrales.'),
+          content: Text('Introduce valores numéricos válidos en todos los campos.'),
           backgroundColor: Colors.red,
         ),
       );
@@ -1485,7 +1586,28 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-              'Los umbrales deben ir en orden descendente (Verde/Amarillo > Amarillo/Naranja > Naranja/Rojo).'),
+              'Los umbrales del semáforo deben ir en orden descendente (Verde/Amarillo > Amarillo/Naranja > Naranja/Rojo).'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    if (hrHum < 1 || hrHum > 100) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('El límite de HR debe estar entre 1 y 100%.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    if (tSup < tInf) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'La temperatura superior de escarcha debe ser mayor o igual que la de helada seca.'),
           backgroundColor: Colors.red,
         ),
       );
@@ -1498,6 +1620,11 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
       umbralVerdeAmarillo: va,
       umbralAmarilloNaranja: an,
       umbralNaranjaRojo: nr,
+      umbralHrHumeda: hrHum,
+      tempSupEscarcha: tSup,
+      tempInfHeladaSeca: tInf,
+      margenPuntoRocio: margenRocio,
+      lluviaPreviaMm: lluviaPrev,
     );
 
     await widget.onGuardarConfig(nuevaConfig);
@@ -1519,6 +1646,11 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
       _verdeAmarilloCtrl.text = '2.0';
       _amarilloNaranjaCtrl.text = '0.0';
       _naranjaRojoCtrl.text = '-5.0';
+      _hrHumedaCtrl.text = '85';
+      _tempSupEscarchaCtrl.text = '2.0';
+      _tempInfHeladaSecaCtrl.text = '0.0';
+      _margenRocioCtrl.text = '1.0';
+      _lluviaPreviaCtrl.text = '0.5';
     });
   }
 
@@ -1680,6 +1812,91 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
                       isDense: true,
                     ),
                   ),
+                  const Divider(height: 28),
+                  const Text(
+                    'Parámetros de helada, escarcha y calzada mojada',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Criterios técnicos para detectar ventanas de helada húmeda, helada seca y escarcha por irradiación.',
+                    style: TextStyle(fontSize: 12.5, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _hrHumedaCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Límite HR helada húmeda / seca (%)',
+                      helperText: '≥ este valor = húmeda; < este valor = seca (defecto: 85)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _tempSupEscarchaCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true, signed: true),
+                          decoration: const InputDecoration(
+                            labelText: 'T. sup. escarcha (°C)',
+                            helperText: 'Defecto: 2.0',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _tempInfHeladaSecaCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true, signed: true),
+                          decoration: const InputDecoration(
+                            labelText: 'T. helada seca (°C)',
+                            helperText: 'Defecto: 0.0',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _margenRocioCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true, signed: false),
+                          decoration: const InputDecoration(
+                            labelText: 'Tª - P. Rocío ≤ (°C)',
+                            helperText: 'Defecto: 1.0',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _lluviaPreviaCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true, signed: false),
+                          decoration: const InputDecoration(
+                            labelText: 'Lluvia previa (mm)',
+                            helperText: 'Calzada mojada (0.5)',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 16),
                   Row(
                     children: [
@@ -1705,105 +1922,6 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-// ============================================================================
-// PANTALLA DE AYUDA Y ACERCA DE
-// ============================================================================
-class PantallaAyuda extends StatelessWidget {
-  const PantallaAyuda({super.key});
-
-  Widget _seccion(String titulo, String cuerpo) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            titulo,
-            style: const TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 15,
-              color: Color(0xFF0F2942),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            cuerpo,
-            style: const TextStyle(
-                fontSize: 13.5, height: 1.45, color: Colors.black87),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF0F4F8),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0F2942),
-        foregroundColor: Colors.white,
-        title: const Text('Ayuda y Acerca de'),
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '❄️ Vialidad Invernal (v3.0)',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 19,
-                    color: Color(0xFF0F2942),
-                  ),
-                ),
-                const Divider(height: 24),
-                _seccion(
-                  '¿Para qué sirve esta aplicación?',
-                  'Herramienta de apoyo operativo diseñada para la conservación de carreteras y los equipos de vialidad invernal. Permite supervisar de un vistazo la previsión meteorológica exacta en cada ubicación de un sector y generar partes técnicos listos para su envío por Telegram (y fácil reenvío a WhatsApp).',
-                ),
-                _seccion(
-                  'Fuente de los datos meteorológicos',
-                  'Las previsiones se obtienen en tiempo real mediante la API de Open-Meteo, que combina modelos meteorológicos de alta resolución (como ECMWF, DWD y AEMET) consultados por coordenadas geográficas exactas (latitud y longitud). Todas las fechas y horas se muestran en hora oficial local.\n\n'
-                  'Nota: Esta aplicación es una herramienta de apoyo basada en modelos numéricos y no sustituye a los avisos oficiales de AEMET ni a la vigilancia directa en carretera.',
-                ),
-                _seccion(
-                  'Cómo funciona el análisis y el semáforo de alertas',
-                  'En cada consulta, la aplicación analiza la franja horaria nocturna y de madrugada (configurable en Ajustes), abarcando desde la tarde-noche del día en curso hasta la mañana del día siguiente:\n\n'
-                  '• Temperatura mínima: Localiza la hora más fría de la franja y muestra el estado del cielo, la racha de viento y la precipitación previstos exactamente a esa hora (en caso de empate térmico, prioriza la hora con el meteoro más adverso).\n'
-                  '• Semáforo personalizable: Clasifica cada ubicación en Verde, Amarillo, Naranja o Rojo según los umbrales de temperatura, que pueden ajustarse libremente en el menú de configuración.\n'
-                  '• Escaneo de fenómenos críticos (Alerta Roja automática): Independientemente de la temperatura mínima, la aplicación recorre toda la franja horaria buscando previsión de nieve, lluvia engelante o cencellada (niebla engelante). Si detecta cualquiera de estos fenómenos en algún momento de la noche, fuerza la ubicación a Rojo e indica la ventana horaria completa (de primera a última hora afectada).',
-                ),
-                _seccion(
-                  'Envío de partes por Telegram',
-                  'Desde el botón principal es posible enviar el parte al chat o grupo configurado eligiendo entre dos modalidades:\n\n'
-                  '• Solo texto: Resumen ejecutivo con la ubicación más fría y listado completo de ubicaciones, ideal para noches tranquilas.\n'
-                  '• Fotos + texto: Genera automáticamente láminas gráficas proporcionadas (2 ubicaciones por imagen) en formato álbum y envía el listado completo por separado para evitar recortes. Si existen alertas Naranjas o Rojas, la aplicación sugerirá esta opción.',
-                ),
-                _seccion(
-                  'Gestión de itinerarios y modo sin conexión',
-                  '• Itinerarios: Desde el menú de configuración (⚙️) es posible crear sectores, añadir ubicaciones por nombre o coordenadas, reordenarlas arrastrando o mediante las flechas y realizar copias de seguridad (Importar / Exportar en .csv, .txt o .json) en el dispositivo o vía Telegram.\n'
-                  '• Caché de emergencia: Si en algún momento no hay cobertura o el servidor meteorológico no responde, la aplicación conserva y muestra la última previsión descargada indicando el aviso OFFLINE.',
-                ),
-                const Divider(height: 20),
-                _seccion(
-                  'Autoría y licencia de código abierto',
-                  '(c) Alberto Rey López - Jefe Coex AB-01\n\n'
-                  'Esta aplicación se distribuye bajo licencia de código abierto (Open Source) alojada en https://github.com/albertoreylopez-tech/app-vialidad-invernal . Su código fuente es público y puede ser utilizado, modificado y adaptado libremente por cualquier usuario, servicio de conservación o entidad, siempre que se cite expresamente al creador de la idea primigenia.',
-                ),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -1937,8 +2055,7 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Eliminar ubicación'),
-        content:
-            Text('¿Deseas eliminar «${punto.nombre}» del itinerario?'),
+        content: Text('¿Deseas eliminar «${punto.nombre}» del itinerario?'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),

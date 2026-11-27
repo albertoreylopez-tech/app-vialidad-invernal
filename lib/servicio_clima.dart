@@ -123,7 +123,7 @@ class ServicioClima {
       'https://api.open-meteo.com/v1/forecast'
       '?latitude=${punto.latitud}'
       '&longitude=${punto.longitud}'
-      '&hourly=temperature_2m,rain,snowfall,weather_code,wind_gusts_10m'
+      '&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,rain,snowfall,weather_code,wind_gusts_10m'
       '&timezone=auto'
       '&forecast_days=3',
     );
@@ -161,6 +161,12 @@ class ServicioClima {
     final temps = (hourly['temperature_2m'] as List<dynamic>)
         .map((e) => (e as num?)?.toDouble() ?? 0.0)
         .toList();
+    final humedades = (hourly['relative_humidity_2m'] as List<dynamic>)
+        .map((e) => (e as num?)?.toInt() ?? 0)
+        .toList();
+    final puntosRocio = (hourly['dew_point_2m'] as List<dynamic>)
+        .map((e) => (e as num?)?.toDouble() ?? 0.0)
+        .toList();
     final lluvias = (hourly['rain'] as List<dynamic>)
         .map((e) => (e as num?)?.toDouble() ?? 0.0)
         .toList();
@@ -175,20 +181,20 @@ class ServicioClima {
         .toList();
 
     final ahora = DateTime.now();
+    final horaActual = DateTime(ahora.year, ahora.month, ahora.day, ahora.hour);
     final inicioVentana =
         DateTime(ahora.year, ahora.month, ahora.day, config.horaInicio);
     final finVentana =
         DateTime(ahora.year, ahora.month, ahora.day + 1, config.horaFin);
-    final finJornada24h = inicioVentana.add(const Duration(hours: 24));
 
     int? idxMin;
     double tempMin = double.infinity;
     int severidadEnMin = -1;
 
-    int? idxMax;
-    double tempMax = double.negativeInfinity;
+    // Lluvia acumulada desde la hora actual hasta cada hora evaluada
+    double lluviaAcumuladaDesdeAhora = 0.0;
 
-    // Escaneo de fenómenos críticos en toda la franja horaria
+    // Escaneo de fenómenos críticos y riesgos en toda la franja horaria
     DateTime? primeraNieve;
     DateTime? ultimaNieve;
     double nieveTotalFranja = 0.0;
@@ -199,18 +205,55 @@ class ServicioClima {
     DateTime? primeraCencellada;
     DateTime? ultimaCencellada;
 
+    DateTime? primeraHeladaHumeda;
+    DateTime? ultimaHeladaHumeda;
+    int? hrMaxHeladaHumeda;
+
+    DateTime? primeraHeladaSeca;
+    DateTime? ultimaHeladaSeca;
+
+    DateTime? primeraEscarcha;
+    DateTime? ultimaEscarcha;
+
+    final List<DatoHorarioGrafica> datosHorarios = [];
+
     for (int i = 0; i < tiempos.length; i++) {
       final dt = DateTime.parse(tiempos[i]);
 
-      // 1. Análisis de la franja nocturna / madrugada configurada
+      // Acumular lluvia prevista desde la hora actual hasta el final de la franja
+      if (!dt.isBefore(horaActual) && !dt.isAfter(finVentana)) {
+        lluviaAcumuladaDesdeAhora += lluvias[i];
+      }
+
+      // Análisis de la franja nocturna / madrugada configurada
       final dentroDeFranja =
           !dt.isBefore(inicioVentana) && !dt.isAfter(finVentana);
 
       if (dentroDeFranja) {
         final t = temps[i];
-        final cod = codigos[i];
+        final hr = humedades[i];
+        final dew = puntosRocio[i];
+        final rain = lluvias[i];
         final snow = nieves[i];
+        final cod = codigos[i];
         final sev = _severidadMeteoro(cod, snow);
+
+        final rocioCritico = (t - dew) <= config.margenPuntoRocio;
+        final calzadaMojada =
+            lluviaAcumuladaDesdeAhora >= config.lluviaPreviaMm;
+        final hayHumedadRiesgo =
+            hr >= config.umbralHrHumeda || rocioCritico || calzadaMojada;
+
+        datosHorarios.add(
+          DatoHorarioGrafica(
+            hora: dt.hour,
+            tempAire: t,
+            humedadRelativa: hr,
+            lluviaMm: double.parse(rain.toStringAsFixed(1)),
+            nieveCm: double.parse(snow.toStringAsFixed(1)),
+            rocioCritico: rocioCritico,
+          ),
+        );
 
         // Buscar mínima (en empate térmico, prioriza el meteoro más adverso)
         if (t < tempMin - 0.05 ||
@@ -238,26 +281,65 @@ class ServicioClima {
           primeraCencellada ??= dt;
           ultimaCencellada = dt;
         }
-      }
 
-      // 2. Máxima de las 24 horas siguientes al inicio de la franja
-      final dentroDe24h =
-          !dt.isBefore(inicioVentana) && !dt.isAfter(finJornada24h);
-      if (dentroDe24h && temps[i] > tempMax) {
-        tempMax = temps[i];
-        idxMax = i;
+        // Clasificación de helada húmeda, helada seca y escarcha
+        if (t <= config.tempInfHeladaSeca) {
+          if (hayHumedadRiesgo) {
+            primeraHeladaHumeda ??= dt;
+            ultimaHeladaHumeda = dt;
+            if (hrMaxHeladaHumeda == null || hr > hrMaxHeladaHumeda) {
+              hrMaxHeladaHumeda = hr;
+            }
+          } else {
+            primeraHeladaSeca ??= dt;
+            ultimaHeladaSeca = dt;
+          }
+        } else if (t <= config.tempSupEscarcha && hayHumedadRiesgo) {
+          primeraEscarcha ??= dt;
+          ultimaEscarcha = dt;
+        }
       }
     }
 
     // Respaldo de seguridad si por algún motivo no hubiera horas en la ventana
     final iMin = idxMin ?? 0;
-    final iMax = idxMax ?? 0;
 
     final rangoNieve = _formatearRangoHoras(primeraNieve, ultimaNieve);
     final rangoLluviaEng =
         _formatearRangoHoras(primeraLluviaEng, ultimaLluviaEng);
     final rangoCencellada =
         _formatearRangoHoras(primeraCencellada, ultimaCencellada);
+    final rangoHeladaHumeda =
+        _formatearRangoHoras(primeraHeladaHumeda, ultimaHeladaHumeda);
+    final rangoHeladaSeca =
+        _formatearRangoHoras(primeraHeladaSeca, ultimaHeladaSeca);
+    final rangoEscarcha =
+        _formatearRangoHoras(primeraEscarcha, ultimaEscarcha);
+
+    // Determinar el primer riesgo cronológico (en empate horario, el más grave)
+    DateTime? primerRiesgoDt;
+    String? primerRiesgoNombre;
+
+    void registrarCandidato(DateTime? dt, String nombre) {
+      if (dt == null) return;
+      if (primerRiesgoDt == null || dt.isBefore(primerRiesgoDt!)) {
+        primerRiesgoDt = dt;
+        primerRiesgoNombre = nombre;
+      }
+    }
+
+    // Orden de prioridad ante empate en la misma hora:
+    registrarCandidato(primeraNieve, 'nieve');
+    registrarCandidato(primeraLluviaEng, 'lluvia engelante');
+    registrarCandidato(primeraCencellada, 'cencellada');
+    registrarCandidato(primeraHeladaHumeda, 'helada húmeda');
+    registrarCandidato(primeraHeladaSeca, 'helada seca');
+    registrarCandidato(primeraEscarcha, 'escarcha');
+
+    final String? inicioRiesgoTexto =
+        (primerRiesgoDt != null && primerRiesgoNombre != null)
+            ? '${_horaCorta(primerRiesgoDt!)} h ($primerRiesgoNombre)'
+            : null;
 
     final hayFenomenoCritico = rangoNieve != null ||
         rangoLluviaEng != null ||
@@ -281,8 +363,8 @@ class ServicioClima {
       punto: punto,
       tempMinMadrugada: temps[iMin],
       horaFechaMin: _formatearFechaHumana(DateTime.parse(tiempos[iMin])),
-      tempMaxJornada: temps[iMax],
-      horaFechaMax: _formatearFechaHumana(DateTime.parse(tiempos[iMax])),
+      humedadRelativaMin: humedades[iMin],
+      puntoRocioMin: double.parse(puntosRocio[iMin].toStringAsFixed(1)),
       descripcionMeteoro: _describirCodigoWmo(codigos[iMin]),
       rachaVientoMin: rachas[iMin],
       lluviaHoraMinMm: double.parse(lluvias[iMin].toStringAsFixed(1)),
@@ -292,6 +374,14 @@ class ServicioClima {
       nieveTotalFranjaCm: double.parse(nieveTotalFranja.toStringAsFixed(1)),
       rangoLluviaEngelante: rangoLluviaEng,
       rangoCencellada: rangoCencellada,
+      rangoHeladaHumeda: rangoHeladaHumeda,
+      hrMaxHeladaHumeda: hrMaxHeladaHumeda,
+      rangoHeladaSeca: rangoHeladaSeca,
+      rangoEscarcha: rangoEscarcha,
+      lluviaPreviaAcumuladaMm:
+          double.parse(lluviaAcumuladaDesdeAhora.toStringAsFixed(1)),
+      inicioRiesgoTexto: inicioRiesgoTexto,
+      datosHorarios: datosHorarios,
     );
   }
 
