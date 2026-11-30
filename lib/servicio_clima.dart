@@ -115,14 +115,21 @@ class ServicioClima {
     }
   }
 
-  static Future<PrediccionPunto> obtenerPrediccionPunto(
-    PuntoRuta punto,
+  /// Consulta todas las ubicaciones en una sola petición HTTP a Open-Meteo
+  /// para evitar ráfagas simultáneas y errores 429.
+  static Future<List<PrediccionPunto>> obtenerPrediccionesPuntos(
+    List<PuntoRuta> puntos,
     ConfiguracionVialidad config,
   ) async {
+    if (puntos.isEmpty) return [];
+
+    final lats = puntos.map((p) => p.latitud.toString()).join(',');
+    final lons = puntos.map((p) => p.longitud.toString()).join(',');
+
     final uri = Uri.parse(
       'https://api.open-meteo.com/v1/forecast'
-      '?latitude=${punto.latitud}'
-      '&longitude=${punto.longitud}'
+      '?latitude=$lats'
+      '&longitude=$lons'
       '&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,rain,snowfall,weather_code,wind_gusts_10m'
       '&timezone=auto'
       '&forecast_days=3',
@@ -130,7 +137,7 @@ class ServicioClima {
 
     http.Response respuesta;
     try {
-      respuesta = await http.get(uri).timeout(const Duration(seconds: 15));
+      respuesta = await http.get(uri).timeout(const Duration(seconds: 20));
     } on TimeoutException {
       throw Exception(
         'Tiempo de espera agotado: el servidor de Open-Meteo no responde (posible saturación).',
@@ -145,7 +152,7 @@ class ServicioClima {
 
     if (respuesta.statusCode == 429) {
       throw Exception(
-        'Error 429: límite diario de consultas gratuitas de Open-Meteo superado. Prueba con datos móviles.',
+        'Error 429: límite de consultas gratuitas de Open-Meteo superado. Espera un momento o prueba con datos móviles.',
       );
     }
     if (respuesta.statusCode != 200) {
@@ -154,7 +161,41 @@ class ServicioClima {
       );
     }
 
-    final datos = jsonDecode(respuesta.body) as Map<String, dynamic>;
+    final decoded = jsonDecode(respuesta.body);
+    final List<PrediccionPunto> resultados = [];
+
+    if (decoded is List) {
+      for (int i = 0; i < puntos.length && i < decoded.length; i++) {
+        resultados.add(
+          _procesarDatosPunto(
+            puntos[i],
+            decoded[i] as Map<String, dynamic>,
+            config,
+          ),
+        );
+      }
+    } else if (decoded is Map<String, dynamic>) {
+      resultados.add(_procesarDatosPunto(puntos.first, decoded, config));
+    } else {
+      throw Exception('Formato inesperado en la respuesta de Open-Meteo.');
+    }
+
+    return resultados;
+  }
+
+  static Future<PrediccionPunto> obtenerPrediccionPunto(
+    PuntoRuta punto,
+    ConfiguracionVialidad config,
+  ) async {
+    final lista = await obtenerPrediccionesPuntos([punto], config);
+    return lista.first;
+  }
+
+  static PrediccionPunto _procesarDatosPunto(
+    PuntoRuta punto,
+    Map<String, dynamic> datos,
+    ConfiguracionVialidad config,
+  ) {
     final hourly = datos['hourly'] as Map<String, dynamic>;
 
     final tiempos = (hourly['time'] as List<dynamic>).cast<String>();

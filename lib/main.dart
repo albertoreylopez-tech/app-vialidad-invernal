@@ -184,9 +184,10 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     final cacheHoraKey = 'cache_hora_v4_${actual.id}';
 
     try {
-      final futuros = actual.puntos
-          .map((p) => ServicioClima.obtenerPrediccionPunto(p, _config));
-      final resultados = await Future.wait(futuros);
+      final resultados = await ServicioClima.obtenerPrediccionesPuntos(
+        actual.puntos,
+        _config,
+      );
 
       final ahora = DateTime.now();
       final marcaTiempo =
@@ -849,6 +850,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
                 punto: _puntoLaminaCaptura,
                 paginaActual: _paginaCapturaActual,
                 totalPaginas: _totalPaginasCaptura,
+                umbralHrHumeda: _config.umbralHrHumeda,
               ),
             ),
           ),
@@ -952,7 +954,11 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
                                 ),
                               ),
                             ..._predicciones.map(
-                                (pred) => _TarjetaPuntoClima(prediccion: pred)),
+                              (pred) => _TarjetaPuntoClima(
+                                prediccion: pred,
+                                umbralHrHumeda: _config.umbralHrHumeda,
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -1106,6 +1112,7 @@ class _LaminaInfografiaExportable extends StatelessWidget {
   final PrediccionPunto? punto;
   final int paginaActual;
   final int totalPaginas;
+  final int umbralHrHumeda;
 
   const _LaminaInfografiaExportable({
     required this.nombreItinerario,
@@ -1115,10 +1122,13 @@ class _LaminaInfografiaExportable extends StatelessWidget {
     required this.punto,
     required this.paginaActual,
     required this.totalPaginas,
+    required this.umbralHrHumeda,
   });
 
   @override
   Widget build(BuildContext context) {
+    final bool esPrimeraPagina = paginaActual == 1;
+
     return Container(
       color: const Color(0xFFF0F4F8),
       padding: const EdgeInsets.all(10),
@@ -1126,15 +1136,54 @@ class _LaminaInfografiaExportable extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _CabeceraCompletaInfografia(
-            nombreItinerario: nombreItinerario,
-            ultimaActualizacion: ultimaActualizacion,
-            textoFranja: textoFranja,
-            modoOffline: modoOffline,
-            textoPaginacion: 'Pág. $paginaActual/$totalPaginas',
-          ),
-          const SizedBox(height: 10),
-          if (punto != null) _TarjetaPuntoClima(prediccion: punto!),
+          if (esPrimeraPagina) ...[
+            _CabeceraCompletaInfografia(
+              nombreItinerario: nombreItinerario,
+              ultimaActualizacion: ultimaActualizacion,
+              textoFranja: textoFranja,
+              modoOffline: modoOffline,
+              textoPaginacion: 'Pág. $paginaActual/$totalPaginas',
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (punto != null)
+            _TarjetaPuntoClima(
+              prediccion: punto!,
+              umbralHrHumeda: umbralHrHumeda,
+            ),
+          if (!esPrimeraPagina)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0F2942),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      '🛣️ $nombreItinerario',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Pág. $paginaActual/$totalPaginas',
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -1143,8 +1192,12 @@ class _LaminaInfografiaExportable extends StatelessWidget {
 
 class _TarjetaPuntoClima extends StatelessWidget {
   final PrediccionPunto prediccion;
+  final int umbralHrHumeda;
 
-  const _TarjetaPuntoClima({required this.prediccion});
+  const _TarjetaPuntoClima({
+    required this.prediccion,
+    this.umbralHrHumeda = 85,
+  });
 
   String _extraerHora(String fechaHumana) {
     if (fechaHumana.contains('a las ')) {
@@ -1362,7 +1415,10 @@ class _TarjetaPuntoClima extends StatelessWidget {
           // Minigráfica técnica nocturna
           if (prediccion.datosHorarios.length >= 2) ...[
             const SizedBox(height: 10),
-            GraficaClimaNocturno(datos: prediccion.datosHorarios),
+            GraficaClimaNocturno(
+              datos: prediccion.datosHorarios,
+              umbralHrHumeda: umbralHrHumeda,
+            ),
           ],
 
           // Cronograma de riesgos en la franja
@@ -1828,7 +1884,8 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'Límite HR helada húmeda / seca (%)',
-                      helperText: '≥ este valor = húmeda; < este valor = seca (defecto: 85)',
+                      helperText:
+                          '≥ este valor = húmeda; < este valor = seca (defecto: 85)',
                       border: OutlineInputBorder(),
                       isDense: true,
                     ),
