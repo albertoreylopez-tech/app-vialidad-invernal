@@ -4,12 +4,12 @@ import 'modelos.dart';
 
 class GraficaClimaNocturno extends StatelessWidget {
   final List<DatoHorarioGrafica> datos;
-  final int umbralHrHumeda;
+  final int umbralHrSaturacion;
 
   const GraficaClimaNocturno({
     super.key,
     required this.datos,
-    this.umbralHrHumeda = 85,
+    this.umbralHrSaturacion = 95,
   });
 
   @override
@@ -22,11 +22,11 @@ class GraficaClimaNocturno extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SizedBox(
-          height: 155,
+          height: 158,
           child: CustomPaint(
             painter: _GraficaClimaPainter(
               datos,
-              umbralHrHumeda: umbralHrHumeda,
+              umbralHrSaturacion: umbralHrSaturacion,
             ),
             size: Size.infinite,
           ),
@@ -34,18 +34,23 @@ class GraficaClimaNocturno extends StatelessWidget {
         const SizedBox(height: 6),
         Wrap(
           alignment: WrapAlignment.center,
-          spacing: 12,
+          spacing: 10,
           runSpacing: 4,
           children: const [
             _ItemLeyenda(
-              color: Color(0xFF2E7D32),
+              color: Color(0xFF1565C0),
               texto: 'T. Aire',
+              esLinea: true,
+            ),
+            _ItemLeyenda(
+              color: Color(0xFF111827),
+              texto: 'T. Firme',
               esLinea: true,
             ),
             _ItemLeyenda(
               color: Color(0xFF78909C),
               texto: 'HR (%)',
-              esLinea: true,
+              esLineaFina: true,
             ),
             _ItemLeyenda(
               color: Color(0xFF64B5F6),
@@ -54,7 +59,7 @@ class GraficaClimaNocturno extends StatelessWidget {
             ),
             _ItemLeyenda(
               color: Color(0xFF00BCD4),
-              texto: 'Rocío crítico',
+              texto: 'Agua/Escarcha',
               esBanda: true,
             ),
           ],
@@ -68,6 +73,7 @@ class _ItemLeyenda extends StatelessWidget {
   final Color color;
   final String texto;
   final bool esLinea;
+  final bool esLineaFina;
   final bool esBarra;
   final bool esBanda;
 
@@ -75,6 +81,7 @@ class _ItemLeyenda extends StatelessWidget {
     required this.color,
     required this.texto,
     this.esLinea = false,
+    this.esLineaFina = false,
     this.esBarra = false,
     this.esBanda = false,
   });
@@ -84,8 +91,17 @@ class _ItemLeyenda extends StatelessWidget {
     Widget icono;
     if (esLinea) {
       icono = Container(
+        width: 13,
+        height: 2.8,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(2),
+        ),
+      );
+    } else if (esLineaFina) {
+      icono = Container(
         width: 12,
-        height: 2.5,
+        height: 1.8,
         decoration: BoxDecoration(
           color: color,
           borderRadius: BorderRadius.circular(2),
@@ -119,7 +135,7 @@ class _ItemLeyenda extends StatelessWidget {
         Text(
           texto,
           style: const TextStyle(
-            fontSize: 10.5,
+            fontSize: 10.2,
             color: Color(0xFF455A64),
             fontWeight: FontWeight.w500,
           ),
@@ -131,11 +147,11 @@ class _ItemLeyenda extends StatelessWidget {
 
 class _GraficaClimaPainter extends CustomPainter {
   final List<DatoHorarioGrafica> datos;
-  final int umbralHrHumeda;
+  final int umbralHrSaturacion;
 
   _GraficaClimaPainter(
     this.datos, {
-    required this.umbralHrHumeda,
+    required this.umbralHrSaturacion,
   });
 
   @override
@@ -153,9 +169,13 @@ class _GraficaClimaPainter extends CustomPainter {
     final int n = datos.length;
     final double stepX = chartWidth / (n - 1);
 
-    // 1. Rango vertical autoescalable de Temperatura (enteros limpios, siempre incluye 0 °C)
-    double minT = datos.map((d) => d.tempAire).reduce(math.min);
-    double maxT = datos.map((d) => d.tempAire).reduce(math.max);
+    // 1. Rango vertical autoescalable considerando T_aire y T_firme (siempre incluye 0 °C)
+    double minT = datos
+        .map((d) => math.min(d.tempAire, d.tempFirme))
+        .reduce(math.min);
+    double maxT = datos
+        .map((d) => math.max(d.tempAire, d.tempFirme))
+        .reduce(math.max);
     minT = math.min((minT - 1.5).floorToDouble(), -2.0);
     maxT = math.max((maxT + 1.5).ceilToDouble(), 4.0);
     if ((maxT - minT) < 6.0) {
@@ -164,8 +184,9 @@ class _GraficaClimaPainter extends CustomPainter {
       maxT = mid + 3.0;
     }
 
-    // Escala semi-fija de HR: desde (umbral - 15) hasta 100%
-    final double minHr = (umbralHrHumeda - 15).clamp(0, 95).toDouble();
+    // Escala semi-fija de HR: desde (umbral - 15) hasta 100%, garantizando al menos 70-100 o 80-100
+    final int hrMedioRef = umbralHrSaturacion.clamp(75, 95);
+    final double minHr = (hrMedioRef - 15).clamp(50, 85).toDouble();
     const double maxHr = 100.0;
 
     double yForTemp(double t) {
@@ -180,14 +201,15 @@ class _GraficaClimaPainter extends CustomPainter {
 
     double xForIndex(int i) => padLeft + (i * stepX);
 
-    // 2. Rejilla vertical cada 2 horas y rejilla horizontal finísima
+    // 2. Rejilla vertical (cada 2 h estándar, o cada 3 h si la ventana es muy amplia) y horizontal fina
     final gridPaint = Paint()
       ..color = const Color(0xFFE0E6EC)
       ..strokeWidth = 0.8;
 
+    final int pasoHorasEjeX = n > 16 ? 3 : 2;
     for (int i = 0; i < n; i++) {
       final x = xForIndex(i);
-      if (i % 2 == 0) {
+      if (i % pasoHorasEjeX == 0 || i == n - 1 && (n - 1) % pasoHorasEjeX > 1) {
         canvas.drawLine(Offset(x, padTop), Offset(x, bottomY), gridPaint);
         final horaTexto = datos[i].hora.toString().padLeft(2, '0');
         _drawText(
@@ -204,7 +226,7 @@ class _GraficaClimaPainter extends CustomPainter {
       }
     }
 
-    // Rejilla horizontal en intervalos limpios de temperatura
+    // Rejilla horizontal en intervalos enteros de temperatura
     final double rangoT = maxT - minT;
     final double stepT = rangoT <= 10 ? 2.0 : (rangoT <= 20 ? 4.0 : 5.0);
     double tGrid = (minT / stepT).ceil() * stepT;
@@ -227,7 +249,8 @@ class _GraficaClimaPainter extends CustomPainter {
       ..color = const Color(0xFFB0BEC5)
       ..strokeWidth = 1.0;
 
-    canvas.drawLine(Offset(padLeft, padTop), Offset(padLeft, bottomY), axisPaint);
+    canvas.drawLine(
+        Offset(padLeft, padTop), Offset(padLeft, bottomY), axisPaint);
     canvas.drawLine(
       Offset(padLeft + chartWidth, padTop),
       Offset(padLeft + chartWidth, bottomY),
@@ -248,12 +271,13 @@ class _GraficaClimaPainter extends CustomPainter {
       hrStyle,
       TextAlign.center,
     );
-    final yUmbralHr = yForHr(umbralHrHumeda);
-    if ((yUmbralHr - padTop).abs() > 12 && (bottomY - yUmbralHr).abs() > 12) {
+    final int hrEtiquetaMedia = ((minHr + 100.0) / 2.0).round();
+    final yMediaHr = yForHr(hrEtiquetaMedia);
+    if ((yMediaHr - padTop).abs() > 12 && (bottomY - yMediaHr).abs() > 12) {
       _drawText(
         canvas,
-        '$umbralHrHumeda%',
-        Offset(padLeft + chartWidth + 16, yUmbralHr),
+        '$hrEtiquetaMedia%',
+        Offset(padLeft + chartWidth + 16, yMediaHr),
         hrStyle,
         TextAlign.center,
       );
@@ -323,7 +347,7 @@ class _GraficaClimaPainter extends CustomPainter {
       }
     }
 
-    // 5. Columnas de precipitación (lluvia en azul, nieve en morado/celeste)
+    // 5. Columnas de precipitación (lluvia en azul, nieve en morado)
     double maxPrecip = 0.0;
     for (final d in datos) {
       final total = d.lluviaMm + (d.nieveCm * 2.0);
@@ -344,8 +368,8 @@ class _GraficaClimaPainter extends CustomPainter {
 
         final barPaint = Paint()
           ..color = esNieve
-              ? const Color(0x887E57C2) // Morado semitransparente para nieve
-              : const Color(0x8842A5F5); // Azul semitransparente para lluvia
+              ? const Color(0x887E57C2)
+              : const Color(0x8842A5F5);
 
         final rect = RRect.fromRectAndCorners(
           Rect.fromLTWH(x - barWidth / 2, bottomY - barH, barWidth, barH),
@@ -356,14 +380,14 @@ class _GraficaClimaPainter extends CustomPainter {
       }
     }
 
-    // 6. Banda horizontal fina de Punto de Rocío crítico (justo encima del eje X)
+    // 6. Banda horizontal cian inferior: riesgo hídrico/escarcha sobre firme
     final rocioPaint = Paint()
       ..color = const Color(0xFF00BCD4)
       ..strokeWidth = 4.5
       ..strokeCap = StrokeCap.butt;
 
     for (int i = 0; i < n; i++) {
-      if (datos[i].rocioCritico) {
+      if (datos[i].riesgoHieloFirme) {
         final double xStart = i == 0 ? padLeft : xForIndex(i) - stepX / 2;
         final double xEnd =
             i == n - 1 ? padLeft + chartWidth : xForIndex(i) + stepX / 2;
@@ -378,7 +402,7 @@ class _GraficaClimaPainter extends CustomPainter {
     // 7. Línea fina gris de Humedad Relativa (recortada al área de la gráfica)
     final hrPaint = Paint()
       ..color = const Color(0xFF90A4AE)
-      ..strokeWidth = 1.6
+      ..strokeWidth = 1.5
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
@@ -397,36 +421,47 @@ class _GraficaClimaPainter extends CustomPainter {
     canvas.drawPath(hrPath, hrPaint);
     canvas.restore();
 
-    // 8. Línea gruesa de Temperatura del Aire (verde >= 0°, naranja/rojo < 0°)
-    final paintVerde = Paint()
-      ..color = const Color(0xFF2E7D32)
+    // 8. Línea gruesa AZUL de Temperatura del Aire (2.8 px)
+    final airePaint = Paint()
+      ..color = const Color(0xFF1565C0)
       ..strokeWidth = 2.8
-      ..strokeCap = StrokeCap.round;
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
 
-    final paintHelada = Paint()
-      ..color = const Color(0xFFE65100)
-      ..strokeWidth = 2.8
-      ..strokeCap = StrokeCap.round;
-
-    for (int i = 0; i < n - 1; i++) {
-      final t1 = datos[i].tempAire;
-      final t2 = datos[i + 1].tempAire;
-      final p1 = Offset(xForIndex(i), yForTemp(t1));
-      final p2 = Offset(xForIndex(i + 1), yForTemp(t2));
-
-      if (t1 >= 0 && t2 >= 0) {
-        canvas.drawLine(p1, p2, paintVerde);
-      } else if (t1 < 0 && t2 < 0) {
-        canvas.drawLine(p1, p2, paintHelada);
+    final airePath = Path();
+    for (int i = 0; i < n; i++) {
+      final pt = Offset(xForIndex(i), yForTemp(datos[i].tempAire));
+      if (i == 0) {
+        airePath.moveTo(pt.dx, pt.dy);
       } else {
-        // Cruce por 0 °C: dividir el segmento en el punto exacto del cero
-        final frac = (0.0 - t1) / (t2 - t1);
-        final midX = p1.dx + (p2.dx - p1.dx) * frac;
-        final pMid = Offset(midX, yZero);
-        canvas.drawLine(p1, pMid, t1 >= 0 ? paintVerde : paintHelada);
-        canvas.drawLine(pMid, p2, t2 >= 0 ? paintVerde : paintHelada);
+        airePath.lineTo(pt.dx, pt.dy);
       }
     }
+
+    // 9. Línea gruesa NEGRA de Temperatura Estimada de Firme (2.8 px)
+    final firmePaint = Paint()
+      ..color = const Color(0xFF111827)
+      ..strokeWidth = 2.8
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final firmePath = Path();
+    for (int i = 0; i < n; i++) {
+      final pt = Offset(xForIndex(i), yForTemp(datos[i].tempFirme));
+      if (i == 0) {
+        firmePath.moveTo(pt.dx, pt.dy);
+      } else {
+        firmePath.lineTo(pt.dx, pt.dy);
+      }
+    }
+
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(padLeft, padTop, chartWidth, chartHeight));
+    canvas.drawPath(airePath, airePaint);
+    canvas.drawPath(firmePath, firmePaint);
+    canvas.restore();
   }
 
   void _drawText(
@@ -441,12 +476,13 @@ class _GraficaClimaPainter extends CustomPainter {
       textAlign: align,
       textDirection: TextDirection.ltr,
     )..layout();
-    tp.paint(canvas, Offset(center.dx - tp.width / 2, center.dy - tp.height / 2));
+    tp.paint(
+        canvas, Offset(center.dx - tp.width / 2, center.dy - tp.height / 2));
   }
 
   @override
   bool shouldRepaint(covariant _GraficaClimaPainter oldDelegate) {
     return oldDelegate.datos != datos ||
-        oldDelegate.umbralHrHumeda != umbralHrHumeda;
+        oldDelegate.umbralHrSaturacion != umbralHrSaturacion;
   }
 }

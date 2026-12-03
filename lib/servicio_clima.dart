@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:http/http.dart' as http;
 import 'modelos.dart';
 
@@ -115,8 +116,62 @@ class ServicioClima {
     }
   }
 
+  /// Calcula el punto de escarcha (Tf) a partir del punto de rocío (Td).
+  /// Si Td > 0 °C devuelve Td; bajo cero aplica Magnus-Sonntag sobre hielo.
+  static double _calcularPuntoEscarcha(double dewPointC) {
+    if (dewPointC > 0.0) return dewPointC;
+    final lnE = (17.62 * dewPointC) / (243.12 + dewPointC);
+    final denom = 22.46 - lnE;
+    if (denom.abs() < 1e-6) return dewPointC;
+    return (272.62 * lnE) / denom;
+  }
+
+  /// Estima la temperatura superficial del pavimento (Tfirme) a partir de Taire,
+  /// tipología del emplazamiento, nubosidad baja y viento sostenido.
+  static double _calcularTempFirme({
+    required double tempAire,
+    required int nubosidadBajaPct,
+    required double vientoMedioKmh,
+    required PuntoRuta punto,
+    required ConfiguracionVialidad config,
+  }) {
+    // 1. Caída potencial máxima según sustrato y etiquetas combinables
+    double caidaPotencial =
+        punto.esEstructura ? config.caidaMaxEstructura : config.caidaMaxCalzada;
+    if (punto.esVaguada) caidaPotencial += config.suplementoVaguada;
+    if (punto.esUmbria) caidaPotencial += config.suplementoUmbria;
+    if (caidaPotencial > config.topeCaidaAcumulada) {
+      caidaPotencial = config.topeCaidaAcumulada;
+    }
+
+    // 2. Atenuación radiativa por viento medio y nubosidad baja
+    final double umbralViento =
+        config.vientoFrenoRadiativoKmh <= 0 ? 1.0 : config.vientoFrenoRadiativoKmh;
+    final double factorViento =
+        (1.0 - (vientoMedioKmh / umbralViento)).clamp(0.0, 1.0);
+
+    final double umbralNubes = config.nubesFrenoRadiativoPct <= 0
+        ? 1.0
+        : config.nubesFrenoRadiativoPct.toDouble();
+    final double factorNubes =
+        (1.0 - (nubosidadBajaPct / umbralNubes)).clamp(0.0, 1.0);
+
+    double factorRadiativo = factorViento * factorNubes;
+
+    // En estructuras aéreas (convección por ambas caras) y umbrías persiste un diferencial mínimo
+    double pisoResidual = 0.0;
+    if (punto.esEstructura) pisoResidual = 0.25;
+    if (punto.esUmbria && pisoResidual < 0.20) pisoResidual = 0.20;
+
+    if (factorRadiativo < pisoResidual) {
+      factorRadiativo = pisoResidual;
+    }
+
+    return tempAire - (caidaPotencial * factorRadiativo);
+  }
+
   /// Consulta todas las ubicaciones en una sola petición HTTP a Open-Meteo
-  /// para evitar ráfagas simultáneas y errores 429.
+  /// incluyendo past_days=1, nubosidad baja y viento medio sostenido.
   static Future<List<PrediccionPunto>> obtenerPrediccionesPuntos(
     List<PuntoRuta> puntos,
     ConfiguracionVialidad config,
@@ -130,8 +185,9 @@ class ServicioClima {
       'https://api.open-meteo.com/v1/forecast'
       '?latitude=$lats'
       '&longitude=$lons'
-      '&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,rain,snowfall,weather_code,wind_gusts_10m'
+      '&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,precipitation,rain,snowfall,weather_code,cloud_cover_low,wind_speed_10m,wind_gusts_10m'
       '&timezone=auto'
+      '&past_days=1'
       '&forecast_days=3',
     );
 
@@ -199,7 +255,7 @@ class ServicioClima {
     final hourly = datos['hourly'] as Map<String, dynamic>;
 
     final tiempos = (hourly['time'] as List<dynamic>).cast<String>();
-    final temps = (hourly['temperature_2m'] as List<dynamic>)
+    final tempsAire = (hourly['temperature_2m'] as List<dynamic>)
         .map((e) => (e as num?)?.toDouble() ?? 0.0)
         .toList();
     final humedades = (hourly['relative_humidity_2m'] as List<dynamic>)
@@ -211,31 +267,107 @@ class ServicioClima {
     final lluvias = (hourly['rain'] as List<dynamic>)
         .map((e) => (e as num?)?.toDouble() ?? 0.0)
         .toList();
+    final precipitacionesRaw = hourly['precipitation'] as List<dynamic>?;
+    final precipitaciones = precipitacionesRaw != null
+        ? precipitacionesRaw.map((e) => (e as num?)?.toDouble() ?? 0.0).toList()
+        : lluvias;
     final nieves = (hourly['snowfall'] as List<dynamic>)
         .map((e) => (e as num?)?.toDouble() ?? 0.0)
         .toList();
     final codigos = (hourly['weather_code'] as List<dynamic>)
         .map((e) => (e as num?)?.toInt() ?? 0)
         .toList();
+    final nubesRaw = hourly['cloud_cover_low'] as List<dynamic>?;
+    final nubesBajas = nubesRaw != null
+        ? nubesRaw.map((e) => (e as num?)?.toInt() ?? 0).toList()
+        : List<int>.filled(tiempos.length, 0);
+    final vientosMediosRaw = hourly['wind_speed_10m'] as List<dynamic>?;
+    final vientosMedios = vientosMediosRaw != null
+        ? vientosMediosRaw.map((e) => (e as num?)?.toDouble() ?? 0.0).toList()
+        : List<double>.filled(tiempos.length, 0.0);
     final rachas = (hourly['wind_gusts_10m'] as List<dynamic>)
         .map((e) => (e as num?)?.toDouble() ?? 0.0)
         .toList();
 
+    // 1. Determinar ventana nocturna (si se consulta de madrugada antes de horaFin, toma la noche en curso)
     final ahora = DateTime.now();
     final horaActual = DateTime(ahora.year, ahora.month, ahora.day, ahora.hour);
-    final inicioVentana =
-        DateTime(ahora.year, ahora.month, ahora.day, config.horaInicio);
-    final finVentana =
-        DateTime(ahora.year, ahora.month, ahora.day + 1, config.horaFin);
 
-    int? idxMin;
-    double tempMin = double.infinity;
-    int severidadEnMin = -1;
+    final int extraUmbria = punto.esUmbria ? config.horasExtraUmbria : 0;
+    final DateTime diaBaseNoche = (ahora.hour <= config.horaFin)
+        ? DateTime(ahora.year, ahora.month, ahora.day)
+            .subtract(const Duration(days: 1))
+        : DateTime(ahora.year, ahora.month, ahora.day);
 
-    // Lluvia acumulada desde la hora actual hasta cada hora evaluada
-    double lluviaAcumuladaDesdeAhora = 0.0;
+    final DateTime inicioEstandar = DateTime(
+      diaBaseNoche.year,
+      diaBaseNoche.month,
+      diaBaseNoche.day,
+      config.horaInicio,
+    );
+    final DateTime finVentana = DateTime(
+      diaBaseNoche.year,
+      diaBaseNoche.month,
+      diaBaseNoche.day + 1,
+      config.horaFin,
+    ).add(Duration(hours: extraUmbria));
 
-    // Escaneo de fenómenos críticos y riesgos en toda la franja horaria
+    // 2. Comprobar si hay nieve, lluvia engelante o cencellada desde horaActual antes del inicio nocturno
+    bool ampliarDesdeAhora = false;
+    if (horaActual.isBefore(inicioEstandar)) {
+      for (int i = 0; i < tiempos.length; i++) {
+        final dt = DateTime.parse(tiempos[i]);
+        if (!dt.isBefore(horaActual) && dt.isBefore(inicioEstandar)) {
+          final cod = codigos[i];
+          final snow = nieves[i];
+          if (_esNieve(cod, snow) ||
+              _esLluviaEngelante(cod) ||
+              _esCencellada(cod)) {
+            ampliarDesdeAhora = true;
+            break;
+          }
+        }
+      }
+    }
+
+    final DateTime inicioEfectivo =
+        ampliarDesdeAhora ? horaActual : inicioEstandar;
+
+    final List<String> notasVentana = [];
+    if (ampliarDesdeAhora) {
+      notasVentana.add('Ampliada desde ${_horaCorta(horaActual)} h por fenómeno invernal');
+    }
+    if (extraUmbria > 0) {
+      notasVentana.add('+${extraUmbria}h vigilancia en umbría (hasta ${_horaCorta(finVentana)} h)');
+    }
+    final String? ventanaAmpliadaTexto =
+        notasVentana.isEmpty ? null : notasVentana.join(' • ');
+
+    // 3. Lluvia vespertina previa (exclusivamente en las N horas anteriores al inicio nocturno estándar)
+    final DateTime inicioLluviaPrevia =
+        inicioEstandar.subtract(Duration(hours: config.horasLluviaPrevia));
+    double lluviaPreviaVespertina = 0.0;
+    for (int i = 0; i < tiempos.length; i++) {
+      final dt = DateTime.parse(tiempos[i]);
+      if (!dt.isBefore(inicioLluviaPrevia) && dt.isBefore(inicioEstandar)) {
+        lluviaPreviaVespertina += math.max(precipitaciones[i], lluvias[i]);
+      }
+    }
+    final bool firmeMojadoVespertino =
+        lluviaPreviaVespertina >= config.lluviaPreviaDiurnaMm;
+
+    // 4. Escaneo horario de la ventana efectiva
+    int? idxMinAire;
+    double tempAireMin = double.infinity;
+    int sevEnMinAire = -1;
+
+    int? idxMinFirme;
+    double tempFirmeMin = double.infinity;
+    double puntoEscarchaEnMinFirme = 0.0;
+    int sevEnMinFirme = -1;
+
+    double lluviaNocturnaAcumulada = 0.0;
+
     DateTime? primeraNieve;
     DateTime? ultimaNieve;
     double nieveTotalFranja = 0.0;
@@ -246,6 +378,9 @@ class ServicioClima {
     DateTime? primeraCencellada;
     DateTime? ultimaCencellada;
 
+    DateTime? primeraPlacaAguaPrevia;
+    DateTime? ultimaPlacaAguaPrevia;
+
     DateTime? primeraHeladaHumeda;
     DateTime? ultimaHeladaHumeda;
     int? hrMaxHeladaHumeda;
@@ -253,111 +388,175 @@ class ServicioClima {
     DateTime? primeraHeladaSeca;
     DateTime? ultimaHeladaSeca;
 
-    DateTime? primeraEscarcha;
-    DateTime? ultimaEscarcha;
+    DateTime? primeraEscarchaVigilancia;
+    DateTime? ultimaEscarchaVigilancia;
+
+    bool huboHieloSeveroConAgua = false; // Tfirme < umbralNaranjaRojo (-5 °C) con agua/escarcha
+    bool huboHieloNaranjaConAgua = false; // Tfirme <= umbralAmarilloNaranja (0 °C) con agua/escarcha
+    bool huboAireBajoCeroEnRiesgo = false; // Para distinguir selectivo estructura vs general
+    bool huboFirmeFrioHumedoAmarillo = false; // 0 < Tfirme <= 2 °C con humedad o agua previa
+    bool huboHeladaSeca = false; // Tfirme <= 0 °C sin agua ni condensación
 
     final List<DatoHorarioGrafica> datosHorarios = [];
 
     for (int i = 0; i < tiempos.length; i++) {
       final dt = DateTime.parse(tiempos[i]);
 
-      // Acumular lluvia prevista desde la hora actual hasta el final de la franja
-      if (!dt.isBefore(horaActual) && !dt.isAfter(finVentana)) {
-        lluviaAcumuladaDesdeAhora += lluvias[i];
+      // Acumular lluvia caída ya de noche (desde inicioEstandar en adelante)
+      if (!dt.isBefore(inicioEstandar) && !dt.isAfter(finVentana)) {
+        lluviaNocturnaAcumulada += lluvias[i];
       }
 
-      // Análisis de la franja nocturna / madrugada configurada
-      final dentroDeFranja =
-          !dt.isBefore(inicioVentana) && !dt.isAfter(finVentana);
+      // Evaluar también fenómenos críticos desde horaActual aunque horaActual > inicioEstandar
+      final dentroVentanaEfectiva =
+          !dt.isBefore(inicioEfectivo) && !dt.isAfter(finVentana);
 
-      if (dentroDeFranja) {
-        final t = temps[i];
+      if (dentroVentanaEfectiva) {
+        final tAire = tempsAire[i];
         final hr = humedades[i];
         final dew = puntosRocio[i];
         final rain = lluvias[i];
         final snow = nieves[i];
         final cod = codigos[i];
+        final nubes = nubesBajas[i];
+        final vMedio = vientosMedios[i];
         final sev = _severidadMeteoro(cod, snow);
 
-        final rocioCritico = (t - dew) <= config.margenPuntoRocio;
-        final calzadaMojada =
-            lluviaAcumuladaDesdeAhora >= config.lluviaPreviaMm;
-        final hayHumedadRiesgo =
-            hr >= config.umbralHrHumeda || rocioCritico || calzadaMojada;
+        final tFirme = _calcularTempFirme(
+          tempAire: tAire,
+          nubosidadBajaPct: nubes,
+          vientoMedioKmh: vMedio,
+          punto: punto,
+          config: config,
+        );
+        final tEscarcha = _calcularPuntoEscarcha(dew);
+
+        final bool firmeMojadoNocturno =
+            !dt.isBefore(inicioEstandar) &&
+                lluviaNocturnaAcumulada >= config.lluviaNocturnaMm;
+        final bool hayAguaPrevia =
+            firmeMojadoVespertino || firmeMojadoNocturno;
+
+        // Condensación o deposición directa de vapor sobre el pavimento
+        final bool hayCondensacionFirme =
+            (tFirme <= (tEscarcha + config.margenPuntoEscarcha)) ||
+                (hr >= config.umbralHrSaturacion);
+
+        final bool hayAguaDisponible = hayAguaPrevia || hayCondensacionFirme;
+        final bool hieloEnFirmeEstaHora =
+            (tFirme <= config.umbralAmarilloNaranja) && hayAguaDisponible;
 
         datosHorarios.add(
           DatoHorarioGrafica(
             hora: dt.hour,
-            tempAire: t,
+            tempAire: double.parse(tAire.toStringAsFixed(1)),
+            tempFirme: double.parse(tFirme.toStringAsFixed(1)),
             humedadRelativa: hr,
             lluviaMm: double.parse(rain.toStringAsFixed(1)),
             nieveCm: double.parse(snow.toStringAsFixed(1)),
-            rocioCritico: rocioCritico,
+            riesgoHieloFirme: hieloEnFirmeEstaHora ||
+                (tFirme <= config.umbralVerdeAmarillo && hayCondensacionFirme),
           ),
         );
 
-        // Buscar mínima (en empate térmico, prioriza el meteoro más adverso)
-        if (t < tempMin - 0.05 ||
-            ((t - tempMin).abs() <= 0.05 && sev > severidadEnMin)) {
-          tempMin = t;
-          idxMin = i;
-          severidadEnMin = sev;
+        // Mínima del aire a 2m
+        if (tAire < tempAireMin - 0.05 ||
+            ((tAire - tempAireMin).abs() <= 0.05 && sev > sevEnMinAire)) {
+          tempAireMin = tAire;
+          idxMinAire = i;
+          sevEnMinAire = sev;
         }
 
-        // Registrar ventana envolvente de nieve
-        if (_esNieve(cod, snow)) {
-          primeraNieve ??= dt;
-          ultimaNieve = dt;
-          nieveTotalFranja += snow;
+        // Mínima estimada del pavimento (Tfirme)
+        if (tFirme < tempFirmeMin - 0.05 ||
+            ((tFirme - tempFirmeMin).abs() <= 0.05 && sev > sevEnMinFirme)) {
+          tempFirmeMin = tFirme;
+          idxMinFirme = i;
+          puntoEscarchaEnMinFirme = tEscarcha;
+          sevEnMinFirme = sev;
         }
 
-        // Registrar ventana envolvente de lluvia engelante
-        if (_esLluviaEngelante(cod)) {
-          primeraLluviaEng ??= dt;
-          ultimaLluviaEng = dt;
-        }
-
-        // Registrar ventana envolvente de cencellada
-        if (_esCencellada(cod)) {
-          primeraCencellada ??= dt;
-          ultimaCencellada = dt;
-        }
-
-        // Clasificación de helada húmeda, helada seca y escarcha
-        if (t <= config.tempInfHeladaSeca) {
-          if (hayHumedadRiesgo) {
-            primeraHeladaHumeda ??= dt;
-            ultimaHeladaHumeda = dt;
-            if (hrMaxHeladaHumeda == null || hr > hrMaxHeladaHumeda) {
-              hrMaxHeladaHumeda = hr;
-            }
-          } else {
-            primeraHeladaSeca ??= dt;
-            ultimaHeladaSeca = dt;
+        // Fenómenos críticos directos (desde horaActual hasta finVentana)
+        if (!dt.isBefore(horaActual)) {
+          if (_esNieve(cod, snow)) {
+            primeraNieve ??= dt;
+            ultimaNieve = dt;
+            nieveTotalFranja += snow;
           }
-        } else if (t <= config.tempSupEscarcha && hayHumedadRiesgo) {
-          primeraEscarcha ??= dt;
-          ultimaEscarcha = dt;
+          if (_esLluviaEngelante(cod)) {
+            primeraLluviaEng ??= dt;
+            ultimaLluviaEng = dt;
+          }
+          if (_esCencellada(cod)) {
+            primeraCencellada ??= dt;
+            ultimaCencellada = dt;
+          }
+        }
+
+        // Clasificación térmica-hídrica sobre Tfirme (dentro de la franja nocturna)
+        if (!dt.isBefore(inicioEstandar)) {
+          if (tFirme <= config.umbralAmarilloNaranja) {
+            if (hayAguaPrevia) {
+              primeraPlacaAguaPrevia ??= dt;
+              ultimaPlacaAguaPrevia = dt;
+              huboHieloNaranjaConAgua = true;
+              if (tAire <= config.umbralAmarilloNaranja) {
+                huboAireBajoCeroEnRiesgo = true;
+              }
+              if (tFirme < config.umbralNaranjaRojo) {
+                huboHieloSeveroConAgua = true;
+              }
+            } else if (hayCondensacionFirme) {
+              primeraHeladaHumeda ??= dt;
+              ultimaHeladaHumeda = dt;
+              if (hrMaxHeladaHumeda == null || hr > hrMaxHeladaHumeda) {
+                hrMaxHeladaHumeda = hr;
+              }
+              huboHieloNaranjaConAgua = true;
+              if (tAire <= config.umbralAmarilloNaranja) {
+                huboAireBajoCeroEnRiesgo = true;
+              }
+              if (tFirme < config.umbralNaranjaRojo) {
+                huboHieloSeveroConAgua = true;
+              }
+            } else {
+              // Helada seca pura: pavimento bajo cero sin agua previa ni escarcha
+              primeraHeladaSeca ??= dt;
+              ultimaHeladaSeca = dt;
+              huboHeladaSeca = true;
+            }
+          } else if (tFirme <= config.umbralVerdeAmarillo && hayAguaDisponible) {
+            // Firme frío entre 0 y +2 °C con humedad o calzada mojada (vigilancia amarilla)
+            primeraEscarchaVigilancia ??= dt;
+            ultimaEscarchaVigilancia = dt;
+            huboFirmeFrioHumedoAmarillo = true;
+          }
         }
       }
     }
 
-    // Respaldo de seguridad si por algún motivo no hubiera horas en la ventana
-    final iMin = idxMin ?? 0;
+    final int iAire = idxMinAire ?? 0;
+    final int iFirme = idxMinFirme ?? iAire;
+    final double tFirmeMinFinal =
+        idxMinFirme != null ? tempFirmeMin : tempsAire[iAire];
 
     final rangoNieve = _formatearRangoHoras(primeraNieve, ultimaNieve);
     final rangoLluviaEng =
         _formatearRangoHoras(primeraLluviaEng, ultimaLluviaEng);
     final rangoCencellada =
         _formatearRangoHoras(primeraCencellada, ultimaCencellada);
+    final rangoPlacaAguaPrevia =
+        _formatearRangoHoras(primeraPlacaAguaPrevia, ultimaPlacaAguaPrevia);
     final rangoHeladaHumeda =
         _formatearRangoHoras(primeraHeladaHumeda, ultimaHeladaHumeda);
     final rangoHeladaSeca =
         _formatearRangoHoras(primeraHeladaSeca, ultimaHeladaSeca);
-    final rangoEscarcha =
-        _formatearRangoHoras(primeraEscarcha, ultimaEscarcha);
+    final rangoEscarcha = _formatearRangoHoras(
+      primeraEscarchaVigilancia,
+      ultimaEscarchaVigilancia,
+    );
 
-    // Determinar el primer riesgo cronológico (en empate horario, el más grave)
+    // 5. Primer riesgo real deslizante/meteoro (NO incluye helada seca pura)
     DateTime? primerRiesgoDt;
     String? primerRiesgoNombre;
 
@@ -369,58 +568,108 @@ class ServicioClima {
       }
     }
 
-    // Orden de prioridad ante empate en la misma hora:
     registrarCandidato(primeraNieve, 'nieve');
     registrarCandidato(primeraLluviaEng, 'lluvia engelante');
     registrarCandidato(primeraCencellada, 'cencellada');
-    registrarCandidato(primeraHeladaHumeda, 'helada húmeda');
-    registrarCandidato(primeraHeladaSeca, 'helada seca');
-    registrarCandidato(primeraEscarcha, 'escarcha');
+    registrarCandidato(primeraPlacaAguaPrevia, 'placa por agua previa');
+    registrarCandidato(primeraHeladaHumeda, 'helada húmeda / escarcha');
+    registrarCandidato(primeraEscarchaVigilancia, 'vigilancia firme húmedo');
 
     final String? inicioRiesgoTexto =
         (primerRiesgoDt != null && primerRiesgoNombre != null)
             ? '${_horaCorta(primerRiesgoDt!)} h ($primerRiesgoNombre)'
             : null;
 
-    final hayFenomenoCritico = rangoNieve != null ||
+    final bool hayFenomenoCritico = rangoNieve != null ||
         rangoLluviaEng != null ||
         rangoCencellada != null;
 
-    // Semáforo personalizable (fenómenos críticos siempre fuerzan Rojo)
-    final NivelAlerta nivel;
+    // 6. Semáforo inteligente y recomendación operativa de fundentes
+    late final NivelAlerta nivel;
+    late final String etiquetaAlerta;
+    String? recomendacionFundente;
+    bool esHeladaSecaPura = false;
+
     if (hayFenomenoCritico) {
       nivel = NivelAlerta.rojo;
-    } else if (temps[iMin] > config.umbralVerdeAmarillo) {
-      nivel = NivelAlerta.verde;
-    } else if (temps[iMin] > config.umbralAmarilloNaranja) {
-      nivel = NivelAlerta.amarillo;
-    } else if (temps[iMin] >= config.umbralNaranjaRojo) {
-      nivel = NivelAlerta.naranja;
-    } else {
+      etiquetaAlerta = rangoNieve != null
+          ? 'ALERTA CRÍTICA / NIEVE'
+          : 'ALERTA HIELO / ENGELANTE';
+      if (tFirmeMinFinal < config.umbralNaranjaRojo) {
+        recomendacionFundente =
+            '🧂 Actuación vialidad invernal: NaCl (a < ${config.umbralNaranjaRojo.toStringAsFixed(0)} °C valorar mezcla con CaCl₂).';
+      } else {
+        recomendacionFundente =
+            '🧂 Actuación preventiva/curativa con NaCl ante precipitación invernal.';
+      }
+    } else if (huboHieloSeveroConAgua) {
       nivel = NivelAlerta.rojo;
+      etiquetaAlerta = 'HELADA SEVERA / PLACA';
+      recomendacionFundente =
+          '🧂 Preventivo NaCl obligatorio (con firme < ${config.umbralNaranjaRojo.toStringAsFixed(0)} °C se sugiere valorar mezcla con CaCl₂).';
+    } else if (huboHieloNaranjaConAgua) {
+      nivel = NivelAlerta.naranja;
+      etiquetaAlerta = rangoPlacaAguaPrevia != null
+          ? 'RIESGO PLACA (MOJADO)'
+          : 'RIESGO HELADA / ESCARCHA';
+      if (!huboAireBajoCeroEnRiesgo && punto.tieneEspecialExposicion) {
+        recomendacionFundente =
+            '🧂 Preventivo selectivo en ${punto.resumenTerrenoCorto.toLowerCase()} (salmuera o NaCl).';
+      } else {
+        recomendacionFundente =
+            '🧂 Preventivo recomendado con NaCl (salmuera o sal prehumedecida).';
+      }
+    } else if (huboFirmeFrioHumedoAmarillo) {
+      nivel = NivelAlerta.amarillo;
+      etiquetaAlerta = 'PRECAUCIÓN HUMEDAD';
+      recomendacionFundente =
+          '👁️ Vigilancia preventiva: firme frío sobre 0 °C con humedad disponible.';
+    } else if (huboHeladaSeca) {
+      nivel = NivelAlerta.amarillo;
+      etiquetaAlerta = 'HELADA SECA (SIN PLACA)';
+      esHeladaSecaPura = true;
+      recomendacionFundente =
+          '✅ Firme frío pero seco: no requiere extender fundente.';
+    } else {
+      nivel = NivelAlerta.verde;
+      etiquetaAlerta = 'NORMAL';
+      recomendacionFundente = null;
     }
 
     return PrediccionPunto(
       punto: punto,
-      tempMinMadrugada: temps[iMin],
-      horaFechaMin: _formatearFechaHumana(DateTime.parse(tiempos[iMin])),
-      humedadRelativaMin: humedades[iMin],
-      puntoRocioMin: double.parse(puntosRocio[iMin].toStringAsFixed(1)),
-      descripcionMeteoro: _describirCodigoWmo(codigos[iMin]),
-      rachaVientoMin: rachas[iMin],
-      lluviaHoraMinMm: double.parse(lluvias[iMin].toStringAsFixed(1)),
-      nieveHoraMinCm: double.parse(nieves[iMin].toStringAsFixed(1)),
+      tempMinMadrugada: double.parse(tempsAire[iAire].toStringAsFixed(1)),
+      horaFechaMin: _formatearFechaHumana(DateTime.parse(tiempos[iAire])),
+      tempFirmeMin: double.parse(tFirmeMinFinal.toStringAsFixed(1)),
+      horaFechaFirmeMin: _formatearFechaHumana(DateTime.parse(tiempos[iFirme])),
+      humedadRelativaMin: humedades[iFirme],
+      puntoRocioMin: double.parse(puntosRocio[iFirme].toStringAsFixed(1)),
+      puntoEscarchaMin:
+          double.parse(puntoEscarchaEnMinFirme.toStringAsFixed(1)),
+      nubosidadBajaMin: nubesBajas[iFirme],
+      vientoMedioMin: double.parse(vientosMedios[iFirme].toStringAsFixed(1)),
+      rachaVientoMin: rachas[iFirme],
+      descripcionMeteoro: _describirCodigoWmo(codigos[iFirme]),
+      lluviaHoraMinMm: double.parse(lluvias[iFirme].toStringAsFixed(1)),
+      nieveHoraMinCm: double.parse(nieves[iFirme].toStringAsFixed(1)),
       nivelAlerta: nivel,
+      etiquetaAlerta: etiquetaAlerta,
+      esHeladaSecaPura: esHeladaSecaPura,
+      recomendacionFundente: recomendacionFundente,
+      ventanaAmpliadaTexto: ventanaAmpliadaTexto,
       rangoNieve: rangoNieve,
       nieveTotalFranjaCm: double.parse(nieveTotalFranja.toStringAsFixed(1)),
       rangoLluviaEngelante: rangoLluviaEng,
       rangoCencellada: rangoCencellada,
+      rangoPlacaAguaPrevia: rangoPlacaAguaPrevia,
       rangoHeladaHumeda: rangoHeladaHumeda,
       hrMaxHeladaHumeda: hrMaxHeladaHumeda,
       rangoHeladaSeca: rangoHeladaSeca,
       rangoEscarcha: rangoEscarcha,
-      lluviaPreviaAcumuladaMm:
-          double.parse(lluviaAcumuladaDesdeAhora.toStringAsFixed(1)),
+      lluviaPreviaVespertinaMm:
+          double.parse(lluviaPreviaVespertina.toStringAsFixed(1)),
+      lluviaNocturnaAcumuladaMm:
+          double.parse(lluviaNocturnaAcumulada.toStringAsFixed(1)),
       inicioRiesgoTexto: inicioRiesgoTexto,
       datosHorarios: datosHorarios,
     );
@@ -438,7 +687,8 @@ class ServicioClima {
     );
 
     try {
-      final respuesta = await http.get(uri).timeout(const Duration(seconds: 10));
+      final respuesta =
+          await http.get(uri).timeout(const Duration(seconds: 10));
       if (respuesta.statusCode != 200) return [];
 
       final json = jsonDecode(respuesta.body) as Map<String, dynamic>;

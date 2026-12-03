@@ -1,62 +1,107 @@
 enum NivelAlerta { verde, amarillo, naranja, rojo }
 
 class ConfiguracionVialidad {
-  final int horaInicio; // Hora del día en curso (tarde-noche), ej: 22
-  final int horaFin; // Hora del día siguiente (mañana), ej: 9
-  final double umbralVerdeAmarillo; // > este valor = Verde (ej: 2.0)
-  final double umbralAmarilloNaranja; // > este valor = Amarillo (ej: 0.0)
-  final double umbralNaranjaRojo; // >= este valor = Naranja; < este valor = Rojo (ej: -5.0)
+  // 1. Horario de vigilancia
+  final int horaInicio; // Recomendado: 22 (hoy)
+  final int horaFin; // Recomendado: 9 (mañana)
+  final int horasExtraUmbria; // Recomendado: 1 (+1 h tras amanecer en umbrías)
 
-  // Parámetros de helada, escarcha y calzada mojada (v4.0)
-  final int umbralHrHumeda; // >= este valor = Helada húmeda / escarcha (ej: 85%)
-  final double tempSupEscarcha; // Tsup para riesgo de escarcha (ej: 2.0 °C)
-  final double tempInfHeladaSeca; // Tinf para helada seca (ej: 0.0 °C)
-  final double margenPuntoRocio; // Taire - Trocío <= este valor = crítico (ej: 1.0 °C)
-  final double lluviaPreviaMm; // >= este valor antes de la alerta = calzada mojada (ej: 0.5 mm)
+  // 2. Umbrales del semáforo sobre Temperatura Estimada de Firme (Tfirme)
+  final double umbralVerdeAmarillo; // > este valor = Verde (Recomendado: 2.0 °C)
+  final double umbralAmarilloNaranja; // > este valor = Amarillo; <= Naranja con agua (Recomendado: 0.0 °C)
+  final double umbralNaranjaRojo; // >= este valor = Naranja; < Rojo con agua (Recomendado: -5.0 °C)
+
+  // 3. Enfriamiento radiativo por tipo de sustrato y microclima
+  final double caidaMaxCalzada; // Recomendado: 0.5 °C
+  final double caidaMaxEstructura; // Recomendado: 2.5 °C
+  final double suplementoVaguada; // Recomendado: 1.0 °C
+  final double suplementoUmbria; // Recomendado: 1.0 °C
+  final double topeCaidaAcumulada; // Recomendado: 3.0 °C (máximo total combinando factores)
+
+  // 4. Atenuación atmosférica (freno al enfriamiento radiativo)
+  final double vientoFrenoRadiativoKmh; // Recomendado: 16.0 km/h
+  final int nubesFrenoRadiativoPct; // Recomendado: 70 %
+
+  // 5. Condensación / Escarcha y Lluvia previa (calzada mojada)
+  final double margenPuntoEscarcha; // Tfirme <= Tf + margen (Recomendado: 0.3 °C)
+  final int umbralHrSaturacion; // HR de saturación práctica y referencia eje HR (Recomendado: 95 %)
+  final int horasLluviaPrevia; // Ventana vespertina previa al inicio nocturno (Recomendado: 6 h)
+  final double lluviaPreviaDiurnaMm; // Lluvia en ventana previa para firme mojado (Recomendado: 0.5 mm)
+  final double lluviaNocturnaMm; // Lluvia ya de noche sin evaporación solar (Recomendado: 0.2 mm)
 
   const ConfiguracionVialidad({
     this.horaInicio = 22,
     this.horaFin = 9,
+    this.horasExtraUmbria = 1,
     this.umbralVerdeAmarillo = 2.0,
     this.umbralAmarilloNaranja = 0.0,
     this.umbralNaranjaRojo = -5.0,
-    this.umbralHrHumeda = 85,
-    this.tempSupEscarcha = 2.0,
-    this.tempInfHeladaSeca = 0.0,
-    this.margenPuntoRocio = 1.0,
-    this.lluviaPreviaMm = 0.5,
+    this.caidaMaxCalzada = 0.5,
+    this.caidaMaxEstructura = 2.5,
+    this.suplementoVaguada = 1.0,
+    this.suplementoUmbria = 1.0,
+    this.topeCaidaAcumulada = 3.0,
+    this.vientoFrenoRadiativoKmh = 16.0,
+    this.nubesFrenoRadiativoPct = 70,
+    this.margenPuntoEscarcha = 0.3,
+    this.umbralHrSaturacion = 95,
+    this.horasLluviaPrevia = 6,
+    this.lluviaPreviaDiurnaMm = 0.5,
+    this.lluviaNocturnaMm = 0.2,
   });
 
   Map<String, dynamic> toJson() => {
         'horaInicio': horaInicio,
         'horaFin': horaFin,
+        'horasExtraUmbria': horasExtraUmbria,
         'umbralVerdeAmarillo': umbralVerdeAmarillo,
         'umbralAmarilloNaranja': umbralAmarilloNaranja,
         'umbralNaranjaRojo': umbralNaranjaRojo,
-        'umbralHrHumeda': umbralHrHumeda,
-        'tempSupEscarcha': tempSupEscarcha,
-        'tempInfHeladaSeca': tempInfHeladaSeca,
-        'margenPuntoRocio': margenPuntoRocio,
-        'lluviaPreviaMm': lluviaPreviaMm,
+        'caidaMaxCalzada': caidaMaxCalzada,
+        'caidaMaxEstructura': caidaMaxEstructura,
+        'suplementoVaguada': suplementoVaguada,
+        'suplementoUmbria': suplementoUmbria,
+        'topeCaidaAcumulada': topeCaidaAcumulada,
+        'vientoFrenoRadiativoKmh': vientoFrenoRadiativoKmh,
+        'nubesFrenoRadiativoPct': nubesFrenoRadiativoPct,
+        'margenPuntoEscarcha': margenPuntoEscarcha,
+        'umbralHrSaturacion': umbralHrSaturacion,
+        'horasLluviaPrevia': horasLluviaPrevia,
+        'lluviaPreviaDiurnaMm': lluviaPreviaDiurnaMm,
+        'lluviaNocturnaMm': lluviaNocturnaMm,
       };
 
   factory ConfiguracionVialidad.fromJson(Map<String, dynamic> json) {
     return ConfiguracionVialidad(
       horaInicio: (json['horaInicio'] as num?)?.toInt() ?? 22,
       horaFin: (json['horaFin'] as num?)?.toInt() ?? 9,
+      horasExtraUmbria: (json['horasExtraUmbria'] as num?)?.toInt() ?? 1,
       umbralVerdeAmarillo:
           (json['umbralVerdeAmarillo'] as num?)?.toDouble() ?? 2.0,
       umbralAmarilloNaranja:
           (json['umbralAmarilloNaranja'] as num?)?.toDouble() ?? 0.0,
       umbralNaranjaRojo:
           (json['umbralNaranjaRojo'] as num?)?.toDouble() ?? -5.0,
-      umbralHrHumeda: (json['umbralHrHumeda'] as num?)?.toInt() ?? 85,
-      tempSupEscarcha: (json['tempSupEscarcha'] as num?)?.toDouble() ?? 2.0,
-      tempInfHeladaSeca:
-          (json['tempInfHeladaSeca'] as num?)?.toDouble() ?? 0.0,
-      margenPuntoRocio:
-          (json['margenPuntoRocio'] as num?)?.toDouble() ?? 1.0,
-      lluviaPreviaMm: (json['lluviaPreviaMm'] as num?)?.toDouble() ?? 0.5,
+      caidaMaxCalzada: (json['caidaMaxCalzada'] as num?)?.toDouble() ?? 0.5,
+      caidaMaxEstructura:
+          (json['caidaMaxEstructura'] as num?)?.toDouble() ?? 2.5,
+      suplementoVaguada:
+          (json['suplementoVaguada'] as num?)?.toDouble() ?? 1.0,
+      suplementoUmbria: (json['suplementoUmbria'] as num?)?.toDouble() ?? 1.0,
+      topeCaidaAcumulada:
+          (json['topeCaidaAcumulada'] as num?)?.toDouble() ?? 3.0,
+      vientoFrenoRadiativoKmh:
+          (json['vientoFrenoRadiativoKmh'] as num?)?.toDouble() ?? 16.0,
+      nubesFrenoRadiativoPct:
+          (json['nubesFrenoRadiativoPct'] as num?)?.toInt() ?? 70,
+      margenPuntoEscarcha:
+          (json['margenPuntoEscarcha'] as num?)?.toDouble() ?? 0.3,
+      umbralHrSaturacion: (json['umbralHrSaturacion'] as num?)?.toInt() ?? 95,
+      horasLluviaPrevia: (json['horasLluviaPrevia'] as num?)?.toInt() ?? 6,
+      lluviaPreviaDiurnaMm: (json['lluviaPreviaDiurnaMm'] as num?)?.toDouble() ??
+          (json['lluviaPreviaMm'] as num?)?.toDouble() ??
+          0.5,
+      lluviaNocturnaMm: (json['lluviaNocturnaMm'] as num?)?.toDouble() ?? 0.2,
     );
   }
 }
@@ -65,23 +110,62 @@ class PuntoRuta {
   final String nombre;
   final double latitud;
   final double longitud;
+  final bool esEstructura; // false = Calzada normal; true = Puente/Viaducto/Estructura
+  final bool esVaguada; // Isla fría: vaguada / fondo de valle
+  final bool esUmbria; // Isla fría: umbría
 
   PuntoRuta({
     required this.nombre,
     required this.latitud,
     required this.longitud,
+    this.esEstructura = false,
+    this.esVaguada = false,
+    this.esUmbria = false,
   });
+
+  bool get tieneEspecialExposicion => esEstructura || esVaguada || esUmbria;
+
+  List<String> get etiquetasTerreno {
+    final List<String> tags = [];
+    if (esEstructura) tags.add('🌉 Estructura');
+    if (esVaguada) tags.add('🏔️ Vaguada');
+    if (esUmbria) tags.add('🌑 Umbría');
+    return tags;
+  }
+
+  String get codigoTerrenoCsv {
+    final List<String> partes = [];
+    partes.add(esEstructura ? 'estructura' : 'normal');
+    if (esVaguada) partes.add('vaguada');
+    if (esUmbria) partes.add('umbria');
+    return partes.join('+');
+  }
+
+  String get resumenTerrenoCorto {
+    if (!tieneEspecialExposicion) return 'Calzada normal';
+    final List<String> partes = [];
+    if (esEstructura) partes.add('Estructura');
+    if (esVaguada) partes.add('Vaguada');
+    if (esUmbria) partes.add('Umbría');
+    return partes.join(' + ');
+  }
 
   Map<String, dynamic> toJson() => {
         'nombre': nombre,
         'latitud': latitud,
         'longitud': longitud,
+        'esEstructura': esEstructura,
+        'esVaguada': esVaguada,
+        'esUmbria': esUmbria,
       };
 
   factory PuntoRuta.fromJson(Map<String, dynamic> json) => PuntoRuta(
         nombre: (json['nombre'] ?? '').toString(),
         latitud: (json['latitud'] as num).toDouble(),
         longitud: (json['longitud'] as num).toDouble(),
+        esEstructura: (json['esEstructura'] as bool?) ?? false,
+        esVaguada: (json['esVaguada'] as bool?) ?? false,
+        esUmbria: (json['esUmbria'] as bool?) ?? false,
       );
 }
 
@@ -116,10 +200,11 @@ class Itinerario {
 
   String toCsv() {
     final sb = StringBuffer();
-    sb.writeln('Nombre;Latitud;Longitud');
+    sb.writeln('Nombre;Latitud;Longitud;TipoTerreno');
     for (final p in puntos) {
       final nombreSeguro = p.nombre.replaceAll(';', ',').trim();
-      sb.writeln('$nombreSeguro;${p.latitud};${p.longitud}');
+      sb.writeln(
+          '$nombreSeguro;${p.latitud};${p.longitud};${p.codigoTerrenoCsv}');
     }
     return sb.toString();
   }
@@ -151,8 +236,28 @@ class Itinerario {
       final lon = double.tryParse(lonStr);
 
       if (nombre.isNotEmpty && lat != null && lon != null) {
+        bool esEstructura = false;
+        bool esVaguada = false;
+        bool esUmbria = false;
+
+        if (partes.length >= 4) {
+          final tipoRaw = partes[3].trim().toLowerCase();
+          esEstructura = tipoRaw.contains('estructura') ||
+              tipoRaw.contains('puente') ||
+              tipoRaw.contains('viaducto');
+          esVaguada = tipoRaw.contains('vaguada') || tipoRaw.contains('valle');
+          esUmbria = tipoRaw.contains('umbria') || tipoRaw.contains('umbría');
+        }
+
         resultado.add(
-          PuntoRuta(nombre: nombre, latitud: lat, longitud: lon),
+          PuntoRuta(
+            nombre: nombre,
+            latitud: lat,
+            longitud: lon,
+            esEstructura: esEstructura,
+            esVaguada: esVaguada,
+            esUmbria: esUmbria,
+          ),
         );
       }
     }
@@ -177,87 +282,123 @@ class ResultadoBusquedaLugar {
 class DatoHorarioGrafica {
   final int hora; // 0..23
   final double tempAire;
+  final double tempFirme;
   final int humedadRelativa;
   final double lluviaMm;
   final double nieveCm;
-  final bool rocioCritico;
+  final bool riesgoHieloFirme;
 
   DatoHorarioGrafica({
     required this.hora,
     required this.tempAire,
+    required this.tempFirme,
     required this.humedadRelativa,
     required this.lluviaMm,
     required this.nieveCm,
-    required this.rocioCritico,
+    required this.riesgoHieloFirme,
   });
 
   Map<String, dynamic> toJson() => {
         'hora': hora,
         'tempAire': tempAire,
+        'tempFirme': tempFirme,
         'humedadRelativa': humedadRelativa,
         'lluviaMm': lluviaMm,
         'nieveCm': nieveCm,
-        'rocioCritico': rocioCritico,
+        'riesgoHieloFirme': riesgoHieloFirme,
       };
 
-  factory DatoHorarioGrafica.fromJson(Map<String, dynamic> json) =>
-      DatoHorarioGrafica(
-        hora: (json['hora'] as num?)?.toInt() ?? 0,
-        tempAire: (json['tempAire'] as num?)?.toDouble() ?? 0.0,
-        humedadRelativa: (json['humedadRelativa'] as num?)?.toInt() ?? 0,
-        lluviaMm: (json['lluviaMm'] as num?)?.toDouble() ?? 0.0,
-        nieveCm: (json['nieveCm'] as num?)?.toDouble() ?? 0.0,
-        rocioCritico: (json['rocioCritico'] as bool?) ?? false,
-      );
+  factory DatoHorarioGrafica.fromJson(Map<String, dynamic> json) {
+    final tAire = (json['tempAire'] as num?)?.toDouble() ?? 0.0;
+    return DatoHorarioGrafica(
+      hora: (json['hora'] as num?)?.toInt() ?? 0,
+      tempAire: tAire,
+      tempFirme: (json['tempFirme'] as num?)?.toDouble() ?? tAire,
+      humedadRelativa: (json['humedadRelativa'] as num?)?.toInt() ?? 0,
+      lluviaMm: (json['lluviaMm'] as num?)?.toDouble() ?? 0.0,
+      nieveCm: (json['nieveCm'] as num?)?.toDouble() ?? 0.0,
+      riesgoHieloFirme: (json['riesgoHieloFirme'] as bool?) ??
+          (json['rocioCritico'] as bool?) ??
+          false,
+    );
+  }
 }
 
 class PrediccionPunto {
   final PuntoRuta punto;
-  final double tempMinMadrugada;
+
+  // Temperaturas mínimas previstas (aire 2m y firme estimado)
+  final double tempMinMadrugada; // T_aire mínima
   final String horaFechaMin;
+  final double tempFirmeMin; // T_firme mínima estimada
+  final String horaFechaFirmeMin;
+
+  // Condiciones en el momento más crítico del firme
   final int humedadRelativaMin;
   final double puntoRocioMin;
-  final String descripcionMeteoro;
+  final double puntoEscarchaMin;
+  final int nubosidadBajaMin;
+  final double vientoMedioMin;
   final double rachaVientoMin;
+  final String descripcionMeteoro;
   final double lluviaHoraMinMm;
   final double nieveHoraMinCm;
-  final NivelAlerta nivelAlerta;
 
-  // Escaneo de fenómenos críticos y riesgos en toda la franja horaria
+  // Estado del semáforo y clasificación operativa
+  final NivelAlerta nivelAlerta;
+  final String etiquetaAlerta;
+  final bool esHeladaSecaPura;
+  final String? recomendacionFundente;
+  final String? ventanaAmpliadaTexto;
+
+  // Escaneo de fenómenos críticos y riesgos en la ventana analizada
   final String? rangoNieve;
   final double nieveTotalFranjaCm;
   final String? rangoLluviaEngelante;
   final String? rangoCencellada;
+  final String? rangoPlacaAguaPrevia;
   final String? rangoHeladaHumeda;
   final int? hrMaxHeladaHumeda;
   final String? rangoHeladaSeca;
-  final String? rangoEscarcha;
-  final double lluviaPreviaAcumuladaMm;
+  final String? rangoEscarcha; // Vigilancia firme húmedo entre 0 y umbral verde
+  final double lluviaPreviaVespertinaMm;
+  final double lluviaNocturnaAcumuladaMm;
   final String? inicioRiesgoTexto;
 
-  // Serie horaria para la minigráfica
+  // Serie horaria para la minigráfica (doble curva T_aire / T_firme)
   final List<DatoHorarioGrafica> datosHorarios;
 
   PrediccionPunto({
     required this.punto,
     required this.tempMinMadrugada,
     required this.horaFechaMin,
+    required this.tempFirmeMin,
+    required this.horaFechaFirmeMin,
     required this.humedadRelativaMin,
     required this.puntoRocioMin,
-    required this.descripcionMeteoro,
+    required this.puntoEscarchaMin,
+    required this.nubosidadBajaMin,
+    required this.vientoMedioMin,
     required this.rachaVientoMin,
+    required this.descripcionMeteoro,
     required this.lluviaHoraMinMm,
     required this.nieveHoraMinCm,
     required this.nivelAlerta,
+    required this.etiquetaAlerta,
+    this.esHeladaSecaPura = false,
+    this.recomendacionFundente,
+    this.ventanaAmpliadaTexto,
     this.rangoNieve,
     this.nieveTotalFranjaCm = 0.0,
     this.rangoLluviaEngelante,
     this.rangoCencellada,
+    this.rangoPlacaAguaPrevia,
     this.rangoHeladaHumeda,
     this.hrMaxHeladaHumeda,
     this.rangoHeladaSeca,
     this.rangoEscarcha,
-    this.lluviaPreviaAcumuladaMm = 0.0,
+    this.lluviaPreviaVespertinaMm = 0.0,
+    this.lluviaNocturnaAcumuladaMm = 0.0,
     this.inicioRiesgoTexto,
     this.datosHorarios = const [],
   });
@@ -269,30 +410,45 @@ class PrediccionPunto {
 
   bool get tieneAlgunRiesgo =>
       tieneFenomenosCriticos ||
+      rangoPlacaAguaPrevia != null ||
       rangoHeladaHumeda != null ||
       rangoHeladaSeca != null ||
       rangoEscarcha != null;
+
+  bool get tieneCalzadaMojadaPrevia =>
+      lluviaPreviaVespertinaMm > 0.0 || lluviaNocturnaAcumuladaMm > 0.0;
 
   Map<String, dynamic> toJson() => {
         'punto': punto.toJson(),
         'tempMinMadrugada': tempMinMadrugada,
         'horaFechaMin': horaFechaMin,
+        'tempFirmeMin': tempFirmeMin,
+        'horaFechaFirmeMin': horaFechaFirmeMin,
         'humedadRelativaMin': humedadRelativaMin,
         'puntoRocioMin': puntoRocioMin,
-        'descripcionMeteoro': descripcionMeteoro,
+        'puntoEscarchaMin': puntoEscarchaMin,
+        'nubosidadBajaMin': nubosidadBajaMin,
+        'vientoMedioMin': vientoMedioMin,
         'rachaVientoMin': rachaVientoMin,
+        'descripcionMeteoro': descripcionMeteoro,
         'lluviaHoraMinMm': lluviaHoraMinMm,
         'nieveHoraMinCm': nieveHoraMinCm,
         'nivelAlerta': nivelAlerta.index,
+        'etiquetaAlerta': etiquetaAlerta,
+        'esHeladaSecaPura': esHeladaSecaPura,
+        'recomendacionFundente': recomendacionFundente,
+        'ventanaAmpliadaTexto': ventanaAmpliadaTexto,
         'rangoNieve': rangoNieve,
         'nieveTotalFranjaCm': nieveTotalFranjaCm,
         'rangoLluviaEngelante': rangoLluviaEngelante,
         'rangoCencellada': rangoCencellada,
+        'rangoPlacaAguaPrevia': rangoPlacaAguaPrevia,
         'rangoHeladaHumeda': rangoHeladaHumeda,
         'hrMaxHeladaHumeda': hrMaxHeladaHumeda,
         'rangoHeladaSeca': rangoHeladaSeca,
         'rangoEscarcha': rangoEscarcha,
-        'lluviaPreviaAcumuladaMm': lluviaPreviaAcumuladaMm,
+        'lluviaPreviaVespertinaMm': lluviaPreviaVespertinaMm,
+        'lluviaNocturnaAcumuladaMm': lluviaNocturnaAcumuladaMm,
         'inicioRiesgoTexto': inicioRiesgoTexto,
         'datosHorarios': datosHorarios.map((d) => d.toJson()).toList(),
       };
@@ -305,29 +461,44 @@ class PrediccionPunto {
             : NivelAlerta.verde;
 
     final rawHorarios = json['datosHorarios'] as List<dynamic>? ?? [];
+    final tMinAire = (json['tempMinMadrugada'] as num?)?.toDouble() ?? 0.0;
+    final hMinAire = (json['horaFechaMin'] ?? '').toString();
+    final pRocio = (json['puntoRocioMin'] as num?)?.toDouble() ?? 0.0;
 
     return PrediccionPunto(
       punto: PuntoRuta.fromJson(json['punto'] as Map<String, dynamic>),
-      tempMinMadrugada: (json['tempMinMadrugada'] as num).toDouble(),
-      horaFechaMin: (json['horaFechaMin'] ?? '').toString(),
+      tempMinMadrugada: tMinAire,
+      horaFechaMin: hMinAire,
+      tempFirmeMin: (json['tempFirmeMin'] as num?)?.toDouble() ?? tMinAire,
+      horaFechaFirmeMin: (json['horaFechaFirmeMin'] ?? hMinAire).toString(),
       humedadRelativaMin: (json['humedadRelativaMin'] as num?)?.toInt() ?? 0,
-      puntoRocioMin: (json['puntoRocioMin'] as num?)?.toDouble() ?? 0.0,
+      puntoRocioMin: pRocio,
+      puntoEscarchaMin: (json['puntoEscarchaMin'] as num?)?.toDouble() ?? pRocio,
+      nubosidadBajaMin: (json['nubosidadBajaMin'] as num?)?.toInt() ?? 0,
+      vientoMedioMin: (json['vientoMedioMin'] as num?)?.toDouble() ?? 0.0,
+      rachaVientoMin: (json['rachaVientoMin'] as num?)?.toDouble() ?? 0.0,
       descripcionMeteoro: (json['descripcionMeteoro'] ?? '').toString(),
-      rachaVientoMin: (json['rachaVientoMin'] as num).toDouble(),
-      lluviaHoraMinMm: (json['lluviaHoraMinMm'] as num).toDouble(),
-      nieveHoraMinCm: (json['nieveHoraMinCm'] as num).toDouble(),
+      lluviaHoraMinMm: (json['lluviaHoraMinMm'] as num?)?.toDouble() ?? 0.0,
+      nieveHoraMinCm: (json['nieveHoraMinCm'] as num?)?.toDouble() ?? 0.0,
       nivelAlerta: alertaSegura,
+      etiquetaAlerta: (json['etiquetaAlerta'] ?? 'NORMAL').toString(),
+      esHeladaSecaPura: (json['esHeladaSecaPura'] as bool?) ?? false,
+      recomendacionFundente: json['recomendacionFundente'] as String?,
+      ventanaAmpliadaTexto: json['ventanaAmpliadaTexto'] as String?,
       rangoNieve: json['rangoNieve'] as String?,
       nieveTotalFranjaCm:
           (json['nieveTotalFranjaCm'] as num?)?.toDouble() ?? 0.0,
       rangoLluviaEngelante: json['rangoLluviaEngelante'] as String?,
       rangoCencellada: json['rangoCencellada'] as String?,
+      rangoPlacaAguaPrevia: json['rangoPlacaAguaPrevia'] as String?,
       rangoHeladaHumeda: json['rangoHeladaHumeda'] as String?,
       hrMaxHeladaHumeda: (json['hrMaxHeladaHumeda'] as num?)?.toInt(),
       rangoHeladaSeca: json['rangoHeladaSeca'] as String?,
       rangoEscarcha: json['rangoEscarcha'] as String?,
-      lluviaPreviaAcumuladaMm:
-          (json['lluviaPreviaAcumuladaMm'] as num?)?.toDouble() ?? 0.0,
+      lluviaPreviaVespertinaMm:
+          (json['lluviaPreviaVespertinaMm'] as num?)?.toDouble() ?? 0.0,
+      lluviaNocturnaAcumuladaMm:
+          (json['lluviaNocturnaAcumuladaMm'] as num?)?.toDouble() ?? 0.0,
       inicioRiesgoTexto: json['inicioRiesgoTexto'] as String?,
       datosHorarios: rawHorarios
           .map((e) => DatoHorarioGrafica.fromJson(e as Map<String, dynamic>))
