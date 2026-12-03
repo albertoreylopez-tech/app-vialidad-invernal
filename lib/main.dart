@@ -2654,9 +2654,9 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
         allowedExtensions: ['json', 'csv', 'txt'],
       );
 
-      if (archivos == null || archivos.files.isEmpty) return;
+      if (archivos.isEmpty) return;
 
-      final archivo = archivos.files.single;
+      final archivo = archivos.single;
       final String? rutaArchivo = archivo.path;
       if (rutaArchivo == null || rutaArchivo.isEmpty) {
         throw Exception('No se pudo obtener la ruta del archivo.');

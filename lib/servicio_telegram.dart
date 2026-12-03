@@ -12,7 +12,7 @@ class ServicioTelegram {
         return jsonErr['description'].toString();
       }
     } catch (_) {}
-    return 'HTTP $statusCode: $body';
+    return 'HTTP $statusCode:$body';
   }
 
   static int? _extraerRetryAfterSegundos(String body, int statusCode) {
@@ -90,7 +90,7 @@ class ServicioTelegram {
       final peticion = http.MultipartRequest('POST', uri);
       peticion.fields['chat_id'] = chatId.trim();
 
-      final List> mediaItems = [];
+      final List<dynamic> mediaItems = [];
       for (int i = 0; i < imagenesPng.length; i++) {
         final numPag = indiceInicial + i + 1;
         final fieldName = 'foto_pag_$numPag';
@@ -204,7 +204,7 @@ class ServicioTelegram {
 
         onProgreso?.call(
           totalAlbumes > 1
-              ? 'Enviando álbum ${a + 1} de $totalAlbumes...'
+              ? 'Enviando álbum ${a + 1} de$totalAlbumes...'
               : 'Enviando imágenes a Telegram...',
         );
 
