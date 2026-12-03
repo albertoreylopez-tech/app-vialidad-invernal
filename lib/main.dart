@@ -544,6 +544,15 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
 
       if (incluirFotos) {
         for (int i = 0; i < totalPags; i++) {
+          // 1. Limpiamos primero la lámina previa para forzar desmontaje limpio
+          setState(() {
+            _puntoLaminaCaptura = null;
+            _estadoEnvio =
+                'Preparando ficha ${i + 1} de $totalPags (${listaSnapshot[i].punto.nombre})...';
+          });
+          await _esperarPintadoCompleto();
+
+          // 2. Montamos la nueva lámina con clave única
           final nuevaKey = GlobalKey();
           setState(() {
             _claveCapturaPagina = nuevaKey;
@@ -561,15 +570,17 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
               ?.findRenderObject() as RenderRepaintBoundary?;
 
           int reintentos = 0;
-          while ((boundary == null || boundary.debugNeedsPaint) &&
-              reintentos < 5) {
+          while ((boundary == null ||
+                  boundary.debugNeedsPaint ||
+                  boundary.size.isEmpty) &&
+              reintentos < 8) {
             await _esperarPintadoCompleto();
             boundary = nuevaKey.currentContext?.findRenderObject()
                 as RenderRepaintBoundary?;
             reintentos++;
           }
 
-          if (boundary == null) {
+          if (boundary == null || boundary.size.isEmpty) {
             throw Exception(
                 'No se pudo renderizar la ficha ${i + 1} (${listaSnapshot[i].punto.nombre}).');
           }
@@ -581,7 +592,6 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
             if (byteData == null) {
               throw Exception('Error al codificar PNG de la ficha ${i + 1}.');
             }
-            // Copia aislada de memoria para impedir reutilización de buffers
             final bytesCopia = Uint8List.fromList(
               byteData.buffer.asUint8List(
                 byteData.offsetInBytes,
@@ -593,6 +603,14 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
             imagen.dispose();
           }
         }
+
+        if (mounted) {
+          setState(() {
+            _puntoLaminaCaptura = null;
+            _capturandoLaminas = false;
+          });
+        }
+      }
 
         if (mounted) {
           setState(() => _capturandoLaminas = false);
