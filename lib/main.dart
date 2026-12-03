@@ -527,7 +527,8 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     await Future.delayed(const Duration(milliseconds: 60));
   }
 
-  Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
+
+Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
     final listaSnapshot = List<PrediccionPunto>.from(_predicciones);
     final totalPags = listaSnapshot.length;
 
@@ -544,7 +545,6 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
 
       if (incluirFotos) {
         for (int i = 0; i < totalPags; i++) {
-          // 1. Limpiamos primero la lámina previa para forzar desmontaje limpio
           setState(() {
             _puntoLaminaCaptura = null;
             _estadoEnvio =
@@ -552,7 +552,6 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
           });
           await _esperarPintadoCompleto();
 
-          // 2. Montamos la nueva lámina con clave única
           final nuevaKey = GlobalKey();
           setState(() {
             _claveCapturaPagina = nuevaKey;
@@ -612,11 +611,6 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
         }
       }
 
-        if (mounted) {
-          setState(() => _capturandoLaminas = false);
-        }
-      }
-
       final bloquesTexto = _generarBloquesTexto();
 
       await ServicioTelegram.enviarParteCompleto(
@@ -644,8 +638,9 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-              content: Text('❌ ${_limpiarError(e)}'),
-              backgroundColor: Colors.red),
+            content: Text('❌ ${_limpiarError(e)}'),
+            backgroundColor: Colors.red,
+          ),
         );
       }
     } finally {
