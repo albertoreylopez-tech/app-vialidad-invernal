@@ -294,7 +294,10 @@ class ServicioClima {
     final horaActual = DateTime(ahora.year, ahora.month, ahora.day, ahora.hour);
 
     final int extraUmbria = punto.esUmbria ? config.horasExtraUmbria : 0;
-    final DateTime diaBaseNoche = (ahora.hour <= config.horaFin)
+
+    final bool esMadrugadaEnCurso =
+        config.horaInicio > config.horaFin && ahora.hour < config.horaFin;
+    final DateTime diaBaseNoche = esMadrugadaEnCurso
         ? DateTime(ahora.year, ahora.month, ahora.day)
             .subtract(const Duration(days: 1))
         : DateTime(ahora.year, ahora.month, ahora.day);
