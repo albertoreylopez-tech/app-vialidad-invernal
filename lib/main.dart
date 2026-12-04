@@ -265,6 +265,178 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     }
   }
 
+String _negritaUnicode(String texto) {
+    const mapa = {
+      'A': '𝗔', 'B': '𝗕', 'C': '𝗖', 'D': '𝗗', 'E': '𝗘', 'F': '𝗙', 'G': '𝗚',
+      'H': '𝗛', 'I': '𝗜', 'J': '𝗝', 'K': '𝗞', 'L': '𝗟', 'M': '𝗠', 'N': '𝗡',
+      'O': '𝗢', 'P': '𝗣', 'Q': '𝗤', 'R': '𝗥', 'S': '𝗦', 'T': '𝗧', 'U': '𝗨',
+      'V': '𝗩', 'W': '𝗪', 'X': '𝗫', 'Y': '𝗬', 'Z': '𝗭',
+      'a': '𝗮', 'b': '𝗯', 'c': '𝗰', 'd': '𝗱', 'e': '𝗲', 'f': '𝗳', 'g': '𝗴',
+      'h': '𝗵', 'i': '𝗶', 'j': '𝗷', 'k': '𝗸', 'l': '𝗹', 'm': '𝗺', 'n': '𝗻',
+      'o': '𝗼', 'p': '𝗽', 'q': '𝗾', 'r': '𝗿', 's': '𝘀', 't': '𝘁', 'u': '𝘂',
+      'v': '𝘃', 'w': '𝘄', 'x': '𝘅', 'y': '𝘆', 'z': '𝘇',
+      '0': '𝟬', '1': '𝟭', '2': '𝟮', '3': '𝟯', '4': '𝟰',
+      '5': '𝟱', '6': '𝟲', '7': '𝟳', '8': '𝟴', '9': '𝟵',
+    };
+    final sb = StringBuffer();
+    for (final rune in texto.runes) {
+      final ch = String.fromCharCode(rune);
+      sb.write(mapa[ch] ?? ch);
+    }
+    return sb.toString();
+  }
+
+  List<String> _generarBloquesTexto() {
+    final actual = _itinerarioActual;
+    if (actual == null || _predicciones.isEmpty) return [];
+
+    PrediccionPunto masFrioAire = _predicciones.first;
+    PrediccionPunto masFrioFirme = _predicciones.first;
+    int rojos = 0;
+    int naranjas = 0;
+    int amarillosHumedos = 0;
+    int amarillosSecos = 0;
+
+    for (final p in _predicciones) {
+      if (p.tempMinMadrugada < masFrioAire.tempMinMadrugada) {
+        masFrioAire = p;
+      }
+      if (p.tempFirmeMin < masFrioFirme.tempFirmeMin) {
+        masFrioFirme = p;
+      }
+      if (p.nivelAlerta == NivelAlerta.rojo) rojos++;
+      if (p.nivelAlerta == NivelAlerta.naranja) naranjas++;
+      if (p.nivelAlerta == NivelAlerta.amarillo) {
+        if (p.esHeladaSecaPura) {
+          amarillosSecos++;
+        } else {
+          amarillosHumedos++;
+        }
+      }
+    }
+
+    final String estadoGlobal;
+    if (rojos > 0) {
+      estadoGlobal =
+          '🔴 ${_negritaUnicode('ALERTA CRÍTICA ($rojos ubicación${rojos > 1 ? 'es' : ''} en rojo)')}';
+    } else if (naranjas > 0) {
+      estadoGlobal =
+          '🟠 ${_negritaUnicode('RIESGO DE PLACA / HELADA ($naranjas ubicación${naranjas > 1 ? 'es' : ''} en naranja)')}';
+    } else if (amarillosHumedos > 0) {
+      estadoGlobal =
+          '🟡 ${_negritaUnicode('PRECAUCIÓN HUMEDAD ($amarillosHumedos ubicación${amarillosHumedos > 1 ? 'es' : ''} en vigilancia)')}';
+    } else if (amarillosSecos > 0) {
+      estadoGlobal =
+          '🟡 ${_negritaUnicode('HELADA SECA SIN PLACA ($amarillosSecos ubicación${amarillosSecos > 1 ? 'es' : ''} bajo cero en seco)')}';
+    } else {
+      estadoGlobal = '🟢 ${_negritaUnicode('Sin alertas de hielo ni nieve')}';
+    }
+
+    const int puntosPorMensaje = 15;
+    final int totalBloques = (_predicciones.length / puntosPorMensaje).ceil();
+    final List<String> bloques = [];
+
+    for (int b = 0; b < totalBloques; b++) {
+      final inicio = b * puntosPorMensaje;
+      final fin = (inicio + puntosPorMensaje > _predicciones.length)
+          ? _predicciones.length
+          : inicio + puntosPorMensaje;
+      final sublista = _predicciones.sublist(inicio, fin);
+
+      final sb = StringBuffer();
+      if (b == 0) {
+        sb.writeln('❄️ ${_negritaUnicode('PARTE VIALIDAD INVERNAL')}');
+        sb.writeln(
+            '🛣️ ${_negritaUnicode(actual.nombre)} (${_predicciones.length} ubicaciones analizadas)');
+        sb.writeln('🕒 Emisión: $_ultimaActualizacion');
+        sb.writeln(
+            '🌙 Franja base: ${_formatearHora(_config.horaInicio)} (hoy) a ${_formatearHora(_config.horaFin)} h (mañana)');
+        sb.writeln(
+            '🌡️ Mín. Aire: ${_negritaUnicode('${masFrioAire.tempMinMadrugada.toStringAsFixed(1)} °C')} en ${masFrioAire.punto.nombre}');
+        sb.writeln(
+            '🛣️ Mín. Firme est.: ${_negritaUnicode('${masFrioFirme.tempFirmeMin.toStringAsFixed(1)} °C')} en ${masFrioFirme.punto.nombre} (${masFrioFirme.horaFechaFirmeMin})');
+        sb.writeln(estadoGlobal);
+        if (totalBloques > 1) {
+          sb.writeln('📄 Parte escrito (1/$totalBloques)');
+        }
+        sb.writeln('');
+      } else {
+        sb.writeln(
+            '❄️ ${_negritaUnicode('PARTE VIALIDAD INVERNAL — ${actual.nombre}')} (Continuación ${b + 1}/$totalBloques)\n');
+      }
+
+      for (int idx = 0; idx < sublista.length; idx++) {
+        final p = sublista[idx];
+        final horaCorta = _extraerHoraCorta(p.horaFechaFirmeMin);
+        final tagTerreno = p.punto.tieneEspecialExposicion
+            ? ' [${p.punto.resumenTerrenoCorto}]'
+            : '';
+        final precip = p.nieveHoraMinCm > 0
+            ? ' | Nieve: ${_negritaUnicode('${p.nieveHoraMinCm} cm')}'
+            : (p.lluviaHoraMinMm > 0
+                ? ' | Lluvia: ${_negritaUnicode('${p.lluviaHoraMinMm} mm')}'
+                : '');
+
+        sb.writeln(
+            '${_iconoAlerta(p.nivelAlerta)} ${_negritaUnicode(p.punto.nombre)}$tagTerreno — ${_negritaUnicode(p.etiquetaAlerta)}');
+        sb.writeln(
+            '   • Aire mín: ${_negritaUnicode('${p.tempMinMadrugada.toStringAsFixed(1)}°C')} | Firme est.: ${_negritaUnicode('${p.tempFirmeMin.toStringAsFixed(1)}°C')} ($horaCorta) | HR: ${_negritaUnicode('${p.humedadRelativaMin}%')} | P. Escarcha: ${_negritaUnicode('${p.puntoEscarchaMin.toStringAsFixed(1)}°C')}');
+        sb.writeln(
+            '   • Prev. $horaCorta: ${p.descripcionMeteoro} (Nubes bajas: ${p.nubosidadBajaMin}%) | Viento: ${p.vientoMedioMin.round()} km/h (rachas ${p.rachaVientoMin.round()})$precip');
+        if (p.tieneCalzadaMojadaPrevia) {
+          sb.writeln(
+              '   • 💧 Lluvia acum.: tarde previa ${p.lluviaPreviaVespertinaMm} mm | noche ${p.lluviaNocturnaAcumuladaMm} mm');
+        }
+        if (p.rangoNieve != null) {
+          final acum = p.nieveTotalFranjaCm > 0
+              ? ' (Acum.: ${p.nieveTotalFranjaCm} cm)'
+              : '';
+          sb.writeln('   • ❄️ ${_negritaUnicode('Nieve: ${p.rangoNieve}$acum')}');
+        }
+        if (p.rangoLluviaEngelante != null) {
+          sb.writeln(
+              '   • 🧊 ${_negritaUnicode('Lluvia engelante: ${p.rangoLluviaEngelante}')}');
+        }
+        if (p.rangoCencellada != null) {
+          sb.writeln(
+              '   • 🌫️ ${_negritaUnicode('Cencellada: ${p.rangoCencellada}')}');
+        }
+        if (p.rangoPlacaAguaPrevia != null) {
+          sb.writeln(
+              '   • ⚠️ ${_negritaUnicode('Placa por calzada mojada: ${p.rangoPlacaAguaPrevia}')}');
+        }
+        if (p.rangoHeladaHumeda != null) {
+          final hrTxt = p.hrMaxHeladaHumeda != null
+              ? ' (HR máx. ${p.hrMaxHeladaHumeda}%)'
+              : '';
+          sb.writeln(
+              '   • 🥶 Helada húmeda / escarcha: ${p.rangoHeladaHumeda}$hrTxt');
+        }
+        if (p.rangoHeladaSeca != null) {
+          sb.writeln('   • ❄️ Helada seca (sin placa): ${p.rangoHeladaSeca}');
+        }
+        if (p.rangoEscarcha != null) {
+          sb.writeln('   • 👁️ Vigilancia firme húmedo: ${p.rangoEscarcha}');
+        }
+        if (p.inicioRiesgoTexto != null) {
+          sb.writeln(
+              '   • ⏰ ${_negritaUnicode('Inicio estimado de riesgo: ${p.inicioRiesgoTexto}')}');
+        }
+        if (p.recomendacionFundente != null) {
+          sb.writeln('   • ${p.recomendacionFundente}');
+        }
+
+        if (idx < sublista.length - 1) {
+          sb.writeln('');
+        }
+      }
+
+      bloques.add(sb.toString().trim());
+    }
+
+    return bloques;
+  }
+  
   List<String> _generarBloquesTexto() {
     final actual = _itinerarioActual;
     if (actual == null || _predicciones.isEmpty) return [];
