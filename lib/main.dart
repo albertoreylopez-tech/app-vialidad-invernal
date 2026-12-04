@@ -558,7 +558,6 @@ String _negritaUnicode(String texto) {
     await Future.delayed(const Duration(milliseconds: 60));
   }
 
-
 Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
     final listaSnapshot = List<PrediccionPunto>.from(_predicciones);
     final totalPags = listaSnapshot.length;
@@ -577,15 +576,6 @@ Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
       if (incluirFotos) {
         for (int i = 0; i < totalPags; i++) {
           setState(() {
-            _puntoLaminaCaptura = null;
-            _estadoEnvio =
-                'Preparando ficha ${i + 1} de $totalPags (${listaSnapshot[i].punto.nombre})...';
-          });
-          await _esperarPintadoCompleto();
-
-          final nuevaKey = GlobalKey();
-          setState(() {
-            _claveCapturaPagina = nuevaKey;
             _puntoLaminaCaptura = listaSnapshot[i];
             _paginaCapturaActual = i + 1;
             _totalPaginasCaptura = totalPags;
@@ -596,7 +586,17 @@ Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
 
           await _esperarPintadoCompleto();
 
-          RenderRepaintBoundary? boundary = nuevaKey.currentContext
+          RenderRepaintBoundary? boundary = _claveCapturaPagina.currentContext
+              ?.findRenderObject() as RenderRepaintBoundary?;
+
+          if (boundary != null) {
+            boundary.markNeedsPaint();
+          }
+
+          await _esperarPintadoCompleto();
+          await Future.delayed(const Duration(milliseconds: 120));
+
+          boundary = _claveCapturaPagina.currentContext
               ?.findRenderObject() as RenderRepaintBoundary?;
 
           int reintentos = 0;
@@ -605,8 +605,9 @@ Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
                   boundary.size.isEmpty) &&
               reintentos < 8) {
             await _esperarPintadoCompleto();
-            boundary = nuevaKey.currentContext?.findRenderObject()
-                as RenderRepaintBoundary?;
+            await Future.delayed(const Duration(milliseconds: 80));
+            boundary = _claveCapturaPagina.currentContext
+                ?.findRenderObject() as RenderRepaintBoundary?;
             reintentos++;
           }
 
@@ -686,6 +687,8 @@ Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
     }
   }
 
+
+  
   void _mostrarAyudaTelegram() {
     const urlApi = 'https://api.telegram.org/bot<TU_TOKEN>/getUpdates';
     const urlVideo = 'https://www.youtube.com/watch?v=9Cy1ELn4Zts&t=100s';
