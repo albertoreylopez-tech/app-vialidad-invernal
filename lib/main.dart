@@ -13,7 +13,7 @@ import 'pantalla_ayuda.dart';
 import 'servicio_clima.dart';
 import 'servicio_telegram.dart';
 
-const String kVersionApp = 'v.5.0.5';
+const String kVersionApp = 'v.5.0.6';
 
 void main() {
   runApp(const VialidadApp());
@@ -32,7 +32,7 @@ class _VialidadAppState extends State<VialidadApp> {
   @override
   void initState() {
     super.initState();
-    Future.delayed(const Duration(seconds: 2), () {
+    Future.delayed(const Duration(seconds: 4), () {
       if (mounted) {
         setState(() => _mostrarBienvenida = false);
       }
@@ -107,7 +107,7 @@ class _PantallaBienvenida extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  'Aplicación para la previsión del empleo de fundentes y riesgo de hielo y/o nieve en carreteras, de acuerdo con las previsiones meteorológicas de la siguiente noche-madrugada',
+                  'Aplicación para la previsión del empleo de fundentes y riesgo de hielo y/o nieve en carreteras, de acuerdo con las previsiones meteorológicas de la siguiente noche-madrugada. Autor: Alberto Rey López',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 12,
