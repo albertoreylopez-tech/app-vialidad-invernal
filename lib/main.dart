@@ -13,12 +13,31 @@ import 'pantalla_ayuda.dart';
 import 'servicio_clima.dart';
 import 'servicio_telegram.dart';
 
+const String kVersionApp = 'v.5.0.5';
+
 void main() {
   runApp(const VialidadApp());
 }
 
-class VialidadApp extends StatelessWidget {
+class VialidadApp extends StatefulWidget {
   const VialidadApp({super.key});
+
+  @override
+  State<VialidadApp> createState() => _VialidadAppState();
+}
+
+class _VialidadAppState extends State<VialidadApp> {
+  bool _mostrarBienvenida = true;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.delayed(const Duration(seconds: 2), () {
+      if (mounted) {
+        setState(() => _mostrarBienvenida = false);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -32,7 +51,75 @@ class VialidadApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const PantallaPrincipal(),
+      home: _mostrarBienvenida
+          ? const _PantallaBienvenida()
+          : const PantallaPrincipal(),
+    );
+  }
+}
+
+class _PantallaBienvenida extends StatelessWidget {
+  const _PantallaBienvenida();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: AspectRatio(
+                    aspectRatio: 1,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(28),
+                      child: Image.asset(
+                        'assets/icono_app.png',
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                const Text(
+                  'VIALIDAD INVERNAL',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.black87,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  kVersionApp,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.black87,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Aplicación para la previsión del empleo de fundentes y riesgo de hielo y/o nieve en carreteras, de acuerdo con las previsiones meteorológicas de la siguiente noche-madrugada',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.35,
+                    color: Colors.black87,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
