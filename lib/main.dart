@@ -286,6 +286,7 @@ String _negritaUnicode(String texto) {
     return sb.toString();
   }
 
+
   List<String> _generarBloquesTexto() {
     final actual = _itinerarioActual;
     if (actual == null || _predicciones.isEmpty) return [];
@@ -332,106 +333,111 @@ String _negritaUnicode(String texto) {
       estadoGlobal = '🟢 ${_negritaUnicode('Sin alertas de hielo ni nieve')}';
     }
 
-    const int puntosPorMensaje = 15;
-    final int totalBloques = (_predicciones.length / puntosPorMensaje).ceil();
-    final List<String> bloques = [];
+    final cabeceraPrincipal = StringBuffer()
+      ..writeln('❄️ ${_negritaUnicode('PARTE VIALIDAD INVERNAL')}')
+      ..writeln(
+          '🛣️ ${_negritaUnicode(actual.nombre)} (${_predicciones.length} ubicaciones analizadas)')
+      ..writeln('🕒 Emisión: $_ultimaActualizacion')
+      ..writeln(
+          '🌙 Franja base: ${_formatearHora(_config.horaInicio)} (hoy) a ${_formatearHora(_config.horaFin)} h (mañana)')
+      ..writeln(
+          '🌡️ Mín. Aire: ${_negritaUnicode('${masFrioAire.tempMinMadrugada.toStringAsFixed(1)} °C')} en ${masFrioAire.punto.nombre}')
+      ..writeln(
+          '🛣️ Mín. Firme est.: ${_negritaUnicode('${masFrioFirme.tempFirmeMin.toStringAsFixed(1)} °C')} en ${masFrioFirme.punto.nombre} (${masFrioFirme.horaFechaFirmeMin})')
+      ..writeln(estadoGlobal)
+      ..writeln('');
 
-    for (int b = 0; b < totalBloques; b++) {
-      final inicio = b * puntosPorMensaje;
-      final fin = (inicio + puntosPorMensaje > _predicciones.length)
-          ? _predicciones.length
-          : inicio + puntosPorMensaje;
-      final sublista = _predicciones.sublist(inicio, fin);
+    String construirFichaTexto(PrediccionPunto p) {
+      final horaCorta = _extraerHoraCorta(p.horaFechaFirmeMin);
+      final tagTerreno = p.punto.tieneEspecialExposicion
+          ? ' [${p.punto.resumenTerrenoCorto}]'
+          : '';
+      final precip = p.nieveHoraMinCm > 0
+          ? ' | Nieve: ${_negritaUnicode('${p.nieveHoraMinCm} cm')}'
+          : (p.lluviaHoraMinMm > 0
+              ? ' | Lluvia: ${_negritaUnicode('${p.lluviaHoraMinMm} mm')}'
+              : '');
 
-      final sb = StringBuffer();
-      if (b == 0) {
-        sb.writeln('❄️ ${_negritaUnicode('PARTE VIALIDAD INVERNAL')}');
-        sb.writeln(
-            '🛣️ ${_negritaUnicode(actual.nombre)} (${_predicciones.length} ubicaciones analizadas)');
-        sb.writeln('🕒 Emisión: $_ultimaActualizacion');
-        sb.writeln(
-            '🌙 Franja base: ${_formatearHora(_config.horaInicio)} (hoy) a ${_formatearHora(_config.horaFin)} h (mañana)');
-        sb.writeln(
-            '🌡️ Mín. Aire: ${_negritaUnicode('${masFrioAire.tempMinMadrugada.toStringAsFixed(1)} °C')} en ${masFrioAire.punto.nombre}');
-        sb.writeln(
-            '🛣️ Mín. Firme est.: ${_negritaUnicode('${masFrioFirme.tempFirmeMin.toStringAsFixed(1)} °C')} en ${masFrioFirme.punto.nombre} (${masFrioFirme.horaFechaFirmeMin})');
-        sb.writeln(estadoGlobal);
-        if (totalBloques > 1) {
-          sb.writeln('📄 Parte escrito (1/$totalBloques)');
-        }
-        sb.writeln('');
-      } else {
-        sb.writeln(
-            '❄️ ${_negritaUnicode('PARTE VIALIDAD INVERNAL — ${actual.nombre}')} (Continuación ${b + 1}/$totalBloques)\n');
-      }
-
-      for (int idx = 0; idx < sublista.length; idx++) {
-        final p = sublista[idx];
-        final horaCorta = _extraerHoraCorta(p.horaFechaFirmeMin);
-        final tagTerreno = p.punto.tieneEspecialExposicion
-            ? ' [${p.punto.resumenTerrenoCorto}]'
-            : '';
-        final precip = p.nieveHoraMinCm > 0
-            ? ' | Nieve: ${_negritaUnicode('${p.nieveHoraMinCm} cm')}'
-            : (p.lluviaHoraMinMm > 0
-                ? ' | Lluvia: ${_negritaUnicode('${p.lluviaHoraMinMm} mm')}'
-                : '');
-
-        sb.writeln(
-            '${_iconoAlerta(p.nivelAlerta)} ${_negritaUnicode(p.punto.nombre)}$tagTerreno — ${_negritaUnicode(p.etiquetaAlerta)}');
-        sb.writeln(
-            '   • Aire mín: ${_negritaUnicode('${p.tempMinMadrugada.toStringAsFixed(1)}°C')} | Firme est.: ${_negritaUnicode('${p.tempFirmeMin.toStringAsFixed(1)}°C')} ($horaCorta) | HR: ${_negritaUnicode('${p.humedadRelativaMin}%')} | P. Escarcha: ${_negritaUnicode('${p.puntoEscarchaMin.toStringAsFixed(1)}°C')}');
-        sb.writeln(
+      final f = StringBuffer()
+        ..writeln(
+            '${_iconoAlerta(p.nivelAlerta)} ${_negritaUnicode(p.punto.nombre)}$tagTerreno — ${_negritaUnicode(p.etiquetaAlerta)}')
+        ..writeln(
+            '   • Aire mín: ${_negritaUnicode('${p.tempMinMadrugada.toStringAsFixed(1)}°C')} | Firme est.: ${_negritaUnicode('${p.tempFirmeMin.toStringAsFixed(1)}°C')} ($horaCorta) | HR: ${_negritaUnicode('${p.humedadRelativaMin}%')} | P. Escarcha: ${_negritaUnicode('${p.puntoEscarchaMin.toStringAsFixed(1)}°C')}')
+        ..writeln(
             '   • Prev. $horaCorta: ${p.descripcionMeteoro} (Nubes bajas: ${p.nubosidadBajaMin}%) | Viento: ${p.vientoMedioMin.round()} km/h (rachas ${p.rachaVientoMin.round()})$precip');
-        if (p.tieneCalzadaMojadaPrevia) {
-          sb.writeln(
-              '   • 💧 Lluvia acum.: tarde previa ${p.lluviaPreviaVespertinaMm} mm | noche ${p.lluviaNocturnaAcumuladaMm} mm');
-        }
-        if (p.rangoNieve != null) {
-          final acum = p.nieveTotalFranjaCm > 0
-              ? ' (Acum.: ${p.nieveTotalFranjaCm} cm)'
-              : '';
-          sb.writeln('   • ❄️ ${_negritaUnicode('Nieve: ${p.rangoNieve}$acum')}');
-        }
-        if (p.rangoLluviaEngelante != null) {
-          sb.writeln(
-              '   • 🧊 ${_negritaUnicode('Lluvia engelante: ${p.rangoLluviaEngelante}')}');
-        }
-        if (p.rangoCencellada != null) {
-          sb.writeln(
-              '   • 🌫️ ${_negritaUnicode('Cencellada: ${p.rangoCencellada}')}');
-        }
-        if (p.rangoPlacaAguaPrevia != null) {
-          sb.writeln(
-              '   • ⚠️ ${_negritaUnicode('Placa por calzada mojada: ${p.rangoPlacaAguaPrevia}')}');
-        }
-        if (p.rangoHeladaHumeda != null) {
-          final hrTxt = p.hrMaxHeladaHumeda != null
-              ? ' (HR máx. ${p.hrMaxHeladaHumeda}%)'
-              : '';
-          sb.writeln(
-              '   • 🥶 Helada húmeda / escarcha: ${p.rangoHeladaHumeda}$hrTxt');
-        }
-        if (p.rangoHeladaSeca != null) {
-          sb.writeln('   • ❄️ Helada seca (sin placa): ${p.rangoHeladaSeca}');
-        }
-        if (p.rangoEscarcha != null) {
-          sb.writeln('   • 👁️ Vigilancia firme húmedo: ${p.rangoEscarcha}');
-        }
-        if (p.inicioRiesgoTexto != null) {
-          sb.writeln(
-              '   • ⏰ ${_negritaUnicode('Inicio estimado de riesgo: ${p.inicioRiesgoTexto}')}');
-        }
-        if (p.recomendacionFundente != null) {
-          sb.writeln('   • ${p.recomendacionFundente}');
-        }
-
-        if (idx < sublista.length - 1) {
-          sb.writeln('');
-        }
+      if (p.tieneCalzadaMojadaPrevia) {
+        f.writeln(
+            '   • 💧 Lluvia acum.: tarde previa ${p.lluviaPreviaVespertinaMm} mm | noche ${p.lluviaNocturnaAcumuladaMm} mm');
       }
+      if (p.rangoNieve != null) {
+        final acum = p.nieveTotalFranjaCm > 0
+            ? ' (Acum.: ${p.nieveTotalFranjaCm} cm)'
+            : '';
+        f.writeln('   • ❄️ ${_negritaUnicode('Nieve: ${p.rangoNieve}$acum')}');
+      }
+      if (p.rangoLluviaEngelante != null) {
+        f.writeln(
+            '   • 🧊 ${_negritaUnicode('Lluvia engelante: ${p.rangoLluviaEngelante}')}');
+      }
+      if (p.rangoCencellada != null) {
+        f.writeln(
+            '   • 🌫️ ${_negritaUnicode('Cencellada: ${p.rangoCencellada}')}');
+      }
+      if (p.rangoPlacaAguaPrevia != null) {
+        f.writeln(
+            '   • ⚠️ ${_negritaUnicode('Placa por calzada mojada: ${p.rangoPlacaAguaPrevia}')}');
+      }
+      if (p.rangoHeladaHumeda != null) {
+        final hrTxt = p.hrMaxHeladaHumeda != null
+            ? ' (HR máx. ${p.hrMaxHeladaHumeda}%)'
+            : '';
+        f.writeln(
+            '   • 🥶 Helada húmeda / escarcha: ${p.rangoHeladaHumeda}$hrTxt');
+      }
+      if (p.rangoHeladaSeca != null) {
+        f.writeln('   • ❄️ Helada seca (sin placa): ${p.rangoHeladaSeca}');
+      }
+      if (p.rangoEscarcha != null) {
+        f.writeln('   • 👁️ Vigilancia firme húmedo: ${p.rangoEscarcha}');
+      }
+      if (p.inicioRiesgoTexto != null) {
+        f.writeln(
+            '   • ⏰ ${_negritaUnicode('Inicio estimado de riesgo: ${p.inicioRiesgoTexto}')}');
+      }
+      if (p.recomendacionFundente != null) {
+        f.writeln('   • ${p.recomendacionFundente}');
+      }
+      return f.toString().trimRight();
+    }
 
-      bloques.add(sb.toString().trim());
+    const int maxCaracteresPorMensaje = 3400;
+    final List<String> bloques = [];
+    StringBuffer actualSb = StringBuffer()..write(cabeceraPrincipal.toString());
+
+    for (int i = 0; i < _predicciones.length; i++) {
+      final fichaStr = construirFichaTexto(_predicciones[i]);
+      final separador = actualSb.toString().endsWith('\n\n') || actualSb.isEmpty
+          ? ''
+          : '\n\n';
+      final candidatoLen =
+          actualSb.length + separador.length + fichaStr.length;
+
+      if (candidatoLen > maxCaracteresPorMensaje &&
+          actualSb.toString().trim().isNotEmpty) {
+        bloques.add(actualSb.toString().trim());
+        actualSb = StringBuffer()
+          ..writeln(
+              '❄️ ${_negritaUnicode('PARTE VIALIDAD INVERNAL — ${actual.nombre}')} (Continuación)\n')
+          ..write(fichaStr);
+      } else {
+        actualSb
+          ..write(separador)
+          ..write(fichaStr);
+      }
+    }
+
+    if (actualSb.toString().trim().isNotEmpty) {
+      bloques.add(actualSb.toString().trim());
     }
 
     return bloques;
@@ -558,7 +564,8 @@ String _negritaUnicode(String texto) {
     await Future.delayed(const Duration(milliseconds: 60));
   }
 
-Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
+
+  Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
     final listaSnapshot = List<PrediccionPunto>.from(_predicciones);
     final totalPags = listaSnapshot.length;
 
@@ -575,6 +582,15 @@ Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
 
       if (incluirFotos) {
         for (int i = 0; i < totalPags; i++) {
+          // Desmontamos brevemente para evitar arrastre de capas/pies de foto anteriores
+          setState(() {
+            _puntoLaminaCaptura = null;
+            _estadoEnvio =
+                'Preparando ficha ${i + 1} de $totalPags (${listaSnapshot[i].punto.nombre})...';
+          });
+          await _esperarPintadoCompleto();
+
+          // Montamos la ficha correspondiente a este índice
           setState(() {
             _puntoLaminaCaptura = listaSnapshot[i];
             _paginaCapturaActual = i + 1;
@@ -585,6 +601,7 @@ Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
           });
 
           await _esperarPintadoCompleto();
+          await Future.delayed(const Duration(milliseconds: 150));
 
           RenderRepaintBoundary? boundary = _claveCapturaPagina.currentContext
               ?.findRenderObject() as RenderRepaintBoundary?;
@@ -594,7 +611,7 @@ Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
           }
 
           await _esperarPintadoCompleto();
-          await Future.delayed(const Duration(milliseconds: 120));
+          await Future.delayed(const Duration(milliseconds: 80));
 
           boundary = _claveCapturaPagina.currentContext
               ?.findRenderObject() as RenderRepaintBoundary?;
@@ -603,9 +620,9 @@ Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
           while ((boundary == null ||
                   boundary.debugNeedsPaint ||
                   boundary.size.isEmpty) &&
-              reintentos < 8) {
+              reintentos < 10) {
             await _esperarPintadoCompleto();
-            await Future.delayed(const Duration(milliseconds: 80));
+            await Future.delayed(const Duration(milliseconds: 90));
             boundary = _claveCapturaPagina.currentContext
                 ?.findRenderObject() as RenderRepaintBoundary?;
             reintentos++;
