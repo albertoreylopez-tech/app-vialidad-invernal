@@ -2856,9 +2856,10 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
         allowedExtensions: ['json', 'csv', 'txt'],
       );
 
-      if (archivos.isEmpty) return;
+    final listaArchivos = archivos?.files;
+      if (listaArchivos == null || listaArchivos.isEmpty) return;
 
-    final archivo = archivos.single;
+      final archivo = listaArchivos.single;
 
     final Uint8List? bytesDirectos = archivo.bytes;
     final Uint8List bytes;
