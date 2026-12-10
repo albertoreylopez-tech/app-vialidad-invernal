@@ -2858,12 +2858,17 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
 
       if (archivos.isEmpty) return;
 
-      final archivo = archivos.single;
+    final archivo = archivos.single;
+    final Uint8List bytes;
+    if (archivo.bytes != null) {
+      bytes = archivo.bytes!;
+    } else {
       final String? rutaArchivo = archivo.path;
       if (rutaArchivo == null || rutaArchivo.isEmpty) {
-        throw Exception('No se pudo obtener la ruta del archivo.');
+        throw Exception('No se pudo obtener el archivo seleccionado.');
       }
-      final Uint8List bytes = await File(rutaArchivo).readAsBytes();
+      bytes = await File(rutaArchivo).readAsBytes();
+    }
 
       final contenido = utf8.decode(bytes, allowMalformed: true).trim();
       final nombreArchivoSinExt = archivo.name.replaceAll(
