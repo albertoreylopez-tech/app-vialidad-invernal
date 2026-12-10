@@ -2851,7 +2851,7 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
 
   Future<void> _importarArchivo() async {
     try {
-      final archivos = await FilePicker.pickFiles(
+      final archivos = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['json', 'csv', 'txt'],
       );
@@ -3112,7 +3112,7 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
           );
         }
       } else {
-        final rutaGuardada = await FilePicker.saveFile(
+        final rutaGuardada = await FilePicker.platform.saveFile(
           dialogTitle: 'Guardar archivo en Descargas o carpeta',
           fileName: nombreArchivo,
           type: FileType.custom,
