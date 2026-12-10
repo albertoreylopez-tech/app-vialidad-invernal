@@ -146,7 +146,7 @@ class _PantallaBienvenidaState extends State<_PantallaBienvenida> {
                   ),
                   const SizedBox(height: 14),
                   const Text(
-                    '© Alberto Rey López',
+                    '(c) Alberto Rey López',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 12,
