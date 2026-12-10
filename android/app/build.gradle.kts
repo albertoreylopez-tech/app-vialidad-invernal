@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "es.carreteras.vialidad.vialidad_app"
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
