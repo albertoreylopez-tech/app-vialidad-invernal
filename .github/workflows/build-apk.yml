@@ -37,3 +37,13 @@ jobs:
           name: app-vialidad-release
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 7
+
+      - name: Compilar Web (prueba compatibilidad)
+        run: flutter build web --release
+
+      - name: Publicar artefacto Web
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-vialidad-web
+          path: build/web
+          retention-days: 7
