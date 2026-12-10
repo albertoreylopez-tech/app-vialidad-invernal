@@ -2851,28 +2851,15 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
 
   Future<void> _importarArchivo() async {
     try {
-      final archivos = await FilePicker.platform.pickFiles(
+      final archivos = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['json', 'csv', 'txt'],
       );
 
-    final listaArchivos = archivos?.files;
-      if (listaArchivos == null || listaArchivos.isEmpty) return;
+      if (archivos.isEmpty) return;
 
-      final archivo = listaArchivos.single;
-
-    final Uint8List? bytesDirectos = archivo.bytes;
-    final Uint8List bytes;
-    if (bytesDirectos != null && bytesDirectos.isNotEmpty) {
-      bytes = bytesDirectos;
-    } else {
-      final String? rutaArchivo = archivo.path;
-      if (rutaArchivo == null || rutaArchivo.isEmpty) {
-        throw Exception('No se pudo obtener el archivo seleccionado.');
-      }
-      bytes = await File(rutaArchivo).readAsBytes();
-    }
-
+      final archivo = archivos.single;
+      final Uint8List bytes = await archivo.readAsBytes();
       final contenido = utf8.decode(bytes, allowMalformed: true).trim();
       final nombreArchivoSinExt = archivo.name.replaceAll(
           RegExp(r'\.(json|csv|txt)$', caseSensitive: false), '');
@@ -3113,7 +3100,7 @@ class _PantallaGestorItinerariosState extends State<PantallaGestorItinerarios> {
           );
         }
       } else {
-        final rutaGuardada = await FilePicker.platform.saveFile(
+        final rutaGuardada = await FilePicker.saveFile(
           dialogTitle: 'Guardar archivo en Descargas o carpeta',
           fileName: nombreArchivo,
           type: FileType.custom,
