@@ -39,7 +39,8 @@ class _VialidadAppState extends State<VialidadApp> {
     });
   }
 
-  @override
+
+@override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Vialidad Invernal',
@@ -52,70 +53,120 @@ class _VialidadAppState extends State<VialidadApp> {
         useMaterial3: true,
       ),
       home: _mostrarBienvenida
-          ? const _PantallaBienvenida()
+          ? _PantallaBienvenida(
+              onContinuar: () {
+                if (mounted) {
+                  setState(() => _mostrarBienvenida = false);
+                }
+              },
+            )
           : const PantallaPrincipal(),
     );
   }
 }
 
-class _PantallaBienvenida extends StatelessWidget {
-  const _PantallaBienvenida();
+class _PantallaBienvenida extends StatefulWidget {
+  final VoidCallback onContinuar;
+
+  const _PantallaBienvenida({required this.onContinuar});
+
+  @override
+  State<_PantallaBienvenida> createState() => _PantallaBienvenidaState();
+}
+
+class _PantallaBienvenidaState extends State<_PantallaBienvenida> {
+  bool _puedeContinuar = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.delayed(const Duration(seconds: 5), () {
+      if (mounted) {
+        setState(() => _puedeContinuar = true);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      body: SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Flexible(
-                  child: AspectRatio(
-                    aspectRatio: 1,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(28),
-                      child: Image.asset(
-                        'assets/icono_app.png',
-                        fit: BoxFit.contain,
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _puedeContinuar ? widget.onContinuar : null,
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Flexible(
+                    child: AspectRatio(
+                      aspectRatio: 1,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(28),
+                        child: Image.asset(
+                          'assets/icono_app.png',
+                          fit: BoxFit.contain,
+                        ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 24),
-                const Text(
-                  'VIALIDAD INVERNAL',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.black87,
-                    letterSpacing: 0.5,
+                  const SizedBox(height: 24),
+                  const Text(
+                    'VIALIDAD INVERNAL',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.black87,
+                      letterSpacing: 0.5,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  kVersionApp,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.black87,
+                  const SizedBox(height: 4),
+                  const Text(
+                    kVersionApp,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.black87,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Aplicación para la previsión del empleo de fundentes y riesgo de hielo y/o nieve en carreteras, de acuerdo con las previsiones meteorológicas de la siguiente noche-madrugada. Autor: Alberto Rey López',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 1.35,
-                    color: Colors.black87,
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Aplicación para la previsión del empleo de fundentes y riesgo de hielo y/o nieve en carreteras, de acuerdo con las previsiones meteorológicas de la siguiente noche-madrugada',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.35,
+                      color: Colors.black87,
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Autor: ARL',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  if (_puedeContinuar)
+                    const Text(
+                      'Toque pantalla para continuar',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF0F2942),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
