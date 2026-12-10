@@ -8,6 +8,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
 
     steps:
       - name: Descargar codigo fuente
@@ -47,3 +51,15 @@ jobs:
           name: app-vialidad-web
           path: build/web
           retention-days: 7
+      
+      - name: Compilar Web para GitHub Pages
+        run: flutter build web --release --base-href "/app-vialidad-invernal/"
+
+      - name: Subir artefacto GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+      - name: Desplegar en GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4    
