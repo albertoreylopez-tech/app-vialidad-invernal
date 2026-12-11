@@ -60,7 +60,7 @@ Para compilarlo en local con el SDK de Flutter instalado:
 
 flutter pub get
 flutter build apk --reléase
-```text
+´´´text
 
 ⚠️ Aviso operativo
 Esta aplicación es una herramienta de apoyo a la decisión basada en modelos meteorológicos numéricos y estimación termodinámica superficial; no sustituye a los avisos oficiales de AEMET, a sensores RWIS instalados en calzada ni a la inspección directa en carretera.
