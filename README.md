@@ -64,6 +64,8 @@ flutter build apk --reléase
 ⚠️ Aviso operativo
 Esta aplicación es una herramienta de apoyo a la decisión basada en modelos meteorológicos numéricos y estimación termodinámica superficial; no sustituye a los avisos oficiales de AEMET, a sensores RWIS instalados en calzada ni a la inspección directa en carretera.
 
+PLUS: versión web móvil implementada (se guardan las ubicaciones de los recorridos y los parámetros de configuración, incluidas las claves de Telegram, en el almacenamiento local del teléfono (Android Chrome). URL: https://albertoreylopez-tech.github.io/app-vialidad-invernal/
+
 📄 Autoría y licencia
 (c) 2026 Alberto Rey López - Jefe Coex AB-01
 
