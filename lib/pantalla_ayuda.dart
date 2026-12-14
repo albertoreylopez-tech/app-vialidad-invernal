@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'main.dart' show kVersionApp;
 
 class PantallaAyuda extends StatelessWidget {
   const PantallaAyuda({super.key});
@@ -15,7 +16,7 @@ class PantallaAyuda extends StatelessWidget {
         padding: const EdgeInsets.all(16),
         children: const [
           _SeccionAyuda(
-            titulo: '1. Qué hace esta aplicación (v5.0)',
+            titulo: '1. Qué hace esta aplicación ($kVersionApp)',
             contenido:
                 'Sistema de apoyo a la decisión para vialidad invernal. Consulta en una única petición agrupada a Open-Meteo la evolución horaria de temperatura del aire (2 m), humedad, punto de rocío, nubosidad baja, viento medio, rachas y precipitación (incluyendo la tarde previa).\n\n'
                 'Con esos datos estima la Temperatura Superficial del Firme (T. Firme) y el Punto de Escarcha sobre hielo para distinguir cuándo existe riesgo real de placa deslizante frente a noches de frío seco donde no es necesario extender fundentes.',
@@ -49,14 +50,19 @@ class PantallaAyuda extends StatelessWidget {
                 '• Banda inferior cian (Agua/Escarcha): Horas con riesgo hídrico activo sobre firme frío o bajo cero.',
           ),
           _SeccionAyuda(
-            titulo: '5. Configuración y envío a Telegram',
+            titulo: '5. Configuración y difusión del parte (3 vías)',
             contenido:
-                'Todos los parámetros físicos traen valores recomendados para conservación de carreteras y cuentan con el botón Restaurar. Desde el botón principal puedes enviar a tu grupo o canal de Telegram solo el resumen escrito o el álbum completo de fichas de alta nitidez (1 ficha por ubicación).',
+                'Todos los parámetros físicos traen valores recomendados para conservación de carreteras y cuentan con el botón Restaurar. Desde el botón principal «Enviar y/o Descargar Parte» dispones de tres canales operativos:\n'
+                '• 📲 Compartir (WhatsApp, Correo, otras Apps): Envía las fichas PNG y el resumen escrito por la bandeja del móvil, añadiendo asunto automático en correos y copiando el texto al portapapeles por si WhatsApp no lo adjunta al álbum de fotos.\n'
+                '• 💾 Guardar y Corta-Pega: Descarga las fichas al dispositivo con código trazable por lote (AAAAMMDDHHMM_recXX_ubYY.png) o copia el resumen íntegro al portapapeles con un toque.\n'
+                '• ✈️ Canal de Telegram (opcional): Envío directo mediante Bot configurado en Ajustes para equipos con canal automatizado de guardia.',
           ),
           _SeccionAyuda(
-            titulo: '6. Código abierto y licencia',
+            titulo: '6. Instalación Web (PWA), código abierto y licencia',
             contenido:
-                'Aplicación libre de código abierto. Repositorio oficial, código fuente y versiones compiladas disponibles en GitHub:\n\n'
+                'Aplicación libre de código abierto disponible como instalador Android (.apk) y como Aplicación Web Instalable multiplataforma con actualización automática:\n'
+                'https://albertoreylopez-tech.github.io/app-vialidad-invernal/\n\n'
+                'Repositorio oficial, código fuente e histórico de versiones en GitHub:\n'
                 'https://github.com/albertoreylopez-tech/app-vialidad-invernal',
           ),
         ],
