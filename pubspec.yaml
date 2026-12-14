@@ -1,7 +1,7 @@
 name: vialidad_app
 description: "App de monitoreo termico y alertas de vialidad invernal."
 publish_to: 'none'
-version: 6.0.1+8
+version: 6.0.2+9
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
