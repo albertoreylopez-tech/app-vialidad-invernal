@@ -1,4 +1,4 @@
-# ❄️ Vialidad Invernal — Previsión Térmica de Firme y Alertas en Carretera (`v.6.0.0`)
+# ❄️ Vialidad Invernal — Previsión Térmica de Firme y Alertas en Carretera (`v.6.0.2`)
 
 Aplicación multiplataforma (**Web / PWA instalable y Android APK**) diseñada para la vigilancia meteorológica de sectores de conservación de carreteras, estimación nocturna de temperatura de pavimento ($T_{\text{firme}}$), detección de riesgo de hielo/escarcha/nieve y toma de decisiones sobre tratamientos preventivos con fundentes.
 
@@ -9,8 +9,8 @@ Aplicación multiplataforma (**Web / PWA instalable y Android APK**) diseñada p
 ### Opción recomendada: Aplicación Web Instalable (PWA — Android, iPhone y PC)
 * **URL directa:** [https://albertoreylopez-tech.github.io/app-vialidad-invernal/](https://albertoreylopez-tech.github.io/app-vialidad-invernal/)
 
-Funciona a pantalla completa con su propio icono, sin avisos de seguridad y **con actualización automática transparente** cada vez que se publica una mejora:
-* **En Android (Google Chrome):** Abre el enlace, pulsa el aviso inferior **«Instalar aplicación»** (o toca el menú **⋮** arriba a la derecha → **«Añadir a pantalla de inicio»** → **«Instalar»**).
+Funciona a pantalla completa con su propio icono personalizado, sin avisos de seguridad y **con actualización automática transparente** cada vez que se publica una mejora:
+* **En Android (Google Chrome):** Abre el enlace, pulsa el aviso inferior **«Instalar aplicación»** (o toca el menú **⋮** arriba a la derecha → **«Instalar y crear acceso directo»** / **«Añadir a pantalla de inicio»** → **«Instalar»**).
 * **En iPhone / iPad (Safari):** Abre el enlace en Safari, pulsa el botón **Compartir** (cuadrado con flecha hacia arriba) → **«Añadir a pantalla de inicio»** → **«Añadir»**.
 
 ### Opción clásica: Instalador nativo Android (`.apk`)
@@ -38,18 +38,20 @@ Funciona a pantalla completa con su propio icono, sin avisos de seguridad y **co
 
 ---
 
-## 📤 Novedades `v.6.0.0` — Sistema triple para «Enviar y/o Descargar Parte»
+## 📤 Novedades serie `v.6.0` (`v.6.0.2`) — Difusión multicanal «Enviar y/o Descargar Parte»
 
-El módulo de difusión permite distribuir el parte ejecutivo escrito y las láminas gráficas de alta resolución (1 ficha PNG por ubicación) sin depender obligatoriamente de un canal único:
+El sistema de comunicación permite distribuir el parte ejecutivo escrito y las láminas gráficas de alta resolución (1 ficha PNG por ubicación) por **tres vías complementarias**, sin depender de una única plataforma:
 
-1. **Compartir nativo (WhatsApp, Correo electrónico, otras Apps):**
-   * Envía el lote de fichas PNG y el resumen escrito a través de la bandeja nativa del dispositivo, generando automáticamente el **asunto del correo** y copiando preventivamente el texto al portapapeles para pegarlo en álbumes de WhatsApp con un toque.
-   * Incluye respaldo automático de descarga en navegadores de escritorio (PC) que no dispongan de bandeja de compartición de archivos.
+1. **Compartir nativo por álbumes (WhatsApp, Correo electrónico, otras Apps):**
+   * Envía las fichas PNG y el resumen escrito mediante la bandeja nativa del móvil, generando automáticamente el **asunto del correo**.
+   * **Paginación inteligente por álbumes (bloques de hasta 10 fichas):** Permite compartir itinerarios extensos (12, 30 o 50+ ubicaciones) en álbumes correlativos sin recortes ni bloqueos de límite de archivos del navegador móvil, marcando visualmente con `✅` cada álbum enviado.
+   * Incluye opción auxiliar de guardado directo para navegadores de escritorio (PC).
 2. **Descarga directa al dispositivo y Corta-Pega:**
    * Guarda todas las fichas en el teléfono u ordenador con nomenclatura trazable y biunívoca congelada por lote: `AAAAMMDDHHMM_recXX_ubYY.png` (fecha/hora de generación, número de recorrido y orden de ubicación).
-   * Botón directo para copiar el parte íntegro al portapapeles sin saltos ni cortes de paginación.
+   * Escritura secuencial temporizada para garantizar la ordenación cronológica exacta en la galería de imágenes de Android (*MediaStore*).
+   * Botón directo para copiar el parte íntegro al portapapeles de un toque.
 3. **Envío automático a Canal/Grupo de Telegram (opcional):**
-   * Integración directa mediante Bot API para equipos que trabajen con canales automatizados de guardia.
+   * Integración directa mediante Bot API con división automática en álbumes y bloques de texto para equipos que trabajen con canales automatizados de guardia.
 
 ---
 
