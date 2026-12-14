@@ -1,74 +1,57 @@
-# ❄️ Vialidad Invernal (v5.0)
+# ❄️ Vialidad Invernal — Previsión Térmica de Firme y Alertas en Carretera (`v.6.0.0`)
 
-Aplicación móvil desarrollada en **Flutter (Dart)** como sistema físico de apoyo a la decisión operativa para equipos de conservación de carreteras, vialidad invernal y optimización de fundentes.
-
-Permite supervisar previsiones meteorológicas hiperlocales por coordenadas exactas en cada punto de un sector, estimar la **temperatura real de la superficie del pavimento ($T_{\text{firme}}$)** según su tipología constructiva y microclimática, distinguir entre **heladas secas sin riesgo deslizante** y **placas de hielo por humedad o lluvia previa**, y emitir partes técnicos de alta nitidez listos para **Telegram** (y reenvío directo a WhatsApp).
-
-> **Proyecto educativo y técnico:** Esta aplicación ha sido diseñada y evolucionada mediante programación asistida por Inteligencia Artificial como caso de estudio abierto sobre la creación de herramientas reales de ingeniería de conservación de carreteras.
+Aplicación multiplataforma (**Web / PWA instalable y Android APK**) diseñada para la vigilancia meteorológica de sectores de conservación de carreteras, estimación nocturna de temperatura de pavimento ($T_{\text{firme}}$), detección de riesgo de hielo/escarcha/nieve y toma de decisiones sobre tratamientos preventivos con fundentes.
 
 ---
 
-## 🚀 Funcionalidades principales (v5.0)
+## 🚀 Acceso e instalación inmediata
 
-* **Consulta agrupada anti-saturación:** Descarga en una única petición HTTP a [Open-Meteo](https://open-meteo.com/) (modelos de alta resolución ECMWF, DWD y AEMET) todas las ubicaciones del sector (`past_days=1` + predicción horaria), evitando bloqueos por ráfaga (`HTTP 429`).
-* **Tipología combinable de emplazamiento:** Al crear o editar (`✏️`) cada punto del recorrido se define su comportamiento térmico:
-  * **Soporte principal:** `🛣️ Calzada normal` (amortiguada por la inercia térmica del terreno) o `🌉 Estructura` (puente, viaducto o paso superior expuesto por ambas caras).
-  * **Microclima local (acumulables):** `🏔️ Isla fría — Vaguada` (embolsamiento nocturno de aire frío) y `🌑 Isla fría — Umbría` (menor insolación diurna y `+1 h` extra de vigilancia tras el amanecer).
-* **Motor físico de pavimento y punto de escarcha:**
-  * Calcula hora a hora la **Temperatura Estimada de Firme ($T_{\text{firme}}$)** modulando el enfriamiento radiativo según la **nubosidad baja** y el **viento medio sostenido** (con tope máximo acumulado configurable, recomendado en `3.0 °C`).
-  * Calcula el **Punto de Escarcha sobre hielo ($T_f$)** bajo cero y evalúa la **calzada mojada** tanto por lluvia en la tarde previa (6 h antes del inicio nocturno) como por precipitación nocturna sin evaporación solar.
-* **Ventana temporal dinámica:** Analiza la franja nocturna configurada (recomendado `22:00` a `09:00 h`). Si se detecta **nieve, lluvia engelante o cencellada** desde el momento de actualizar el parte antes del inicio nocturno, la ventana y la gráfica se adelantan automáticamente a la hora actual.
-* **Semáforo inteligente y recomendación de fundentes:**
-  * **🔴 Rojo:** Nieve, lluvia engelante, cencellada o helada con agua/escarcha con $T_{\text{firme}} < -5.0\text{ }^\circ\text{C}$ (advirtiendo de la menor rapidez del $\text{NaCl}$ solo y sugiriendo valorar mezcla con $\text{CaCl}_2$).
-  * **🟠 Naranja:** Riesgo real de placa deslizante o escarcha ($-5.0\text{ }^\circ\text{C} \le T_{\text{firme}} \le 0.0\text{ }^\circ\text{C}$ con calzada mojada o condensación activa), diferenciando cuándo basta un **preventivo selectivo en estructuras/islas frías** frente a un **preventivo general con $\text{NaCl}$ / salmuera**.
-  * **🟡 Amarillo:** Distingue entre **Precaución por humedad** ($0 < T_{\text{firme}} \le 2.0\text{ }^\circ\text{C}$ húmedo) y **Helada seca pura** ($T_{\text{firme}} \le 0.0\text{ }^\circ\text{C}$ sin lluvia previa ni condensación), evitando falsas alarmas de salida y ahorrando fundente cuando el asfalto conserva buen agarre.
-  * **🟢 Verde:** $T_{\text{firme}} > 2.0\text{ }^\circ\text{C}$ sin fenómenos adversos.
-* **Infografías individuales con minigráfica de doble curva:**
-  * Genera **1 lámina PNG independiente por ubicación** (cabecera completa en Pág. 1 y pie compacto en Pág. 2..N).
-  * Incluye **curva gruesa azul ($T_{\text{aire}}$)**, **curva gruesa negra ($T_{\text{firme}}$)**, escala ampliada de HR (`80%–100%`), barras de lluvia/nieve y banda cian inferior de presencia de agua/escarcha en firme.
-* **Gestión avanzada de rutas y modo Offline:** Edición completa, reordenación, importación/exportación en `.csv` (con 4.ª columna de tipo de terreno retrocompatible con CSV de 3 columnas) y `.json`, además de caché local de emergencia sin conexión.
+### Opción recomendada: Aplicación Web Instalable (PWA — Android, iPhone y PC)
+* **URL directa:** [https://albertoreylopez-tech.github.io/app-vialidad-invernal/](https://albertoreylopez-tech.github.io/app-vialidad-invernal/)
+
+Funciona a pantalla completa con su propio icono, sin avisos de seguridad y **con actualización automática transparente** cada vez que se publica una mejora:
+* **En Android (Google Chrome):** Abre el enlace, pulsa el aviso inferior **«Instalar aplicación»** (o toca el menú **⋮** arriba a la derecha → **«Añadir a pantalla de inicio»** → **«Instalar»**).
+* **En iPhone / iPad (Safari):** Abre el enlace en Safari, pulsa el botón **Compartir** (cuadrado con flecha hacia arriba) → **«Añadir a pantalla de inicio»** → **«Añadir»**.
+
+### Opción clásica: Instalador nativo Android (`.apk`)
+* **Descarga de versiones:** [GitHub Releases](https://github.com/albertoreylopez-tech/app-vialidad-invernal/releases) (desplegable *Assets* de la última versión).
 
 ---
 
-## 💡 Recomendación operativa para configurar itinerarios
+## 🧠 Capacidades técnicas principales
 
-Para exprimir al máximo la discriminación térmica de la v5.0 en llanura y media montaña, se recomienda **incluir los puentes o viaductos cercanos a las poblaciones principales**, o incluso **duplicar un punto de control clave** (dando de alta uno como *Calzada normal* y otro como *Estructura*). De un solo vistazo en el parte sabrás qué noches exigen tratar únicamente tableros de puentes y puntos singulares y qué noches requieren extender preventivo en toda la red.
+1. **Modelo físico de temperatura de pavimento ($T_{\text{firme}}$):**
+   * Calcula el enfriamiento radiativo nocturno de la calzada por debajo de la temperatura oficial del aire a 2 m.
+   * Aplica frenos atmosféricos dinámicos hora a hora según **nubosidad baja** (efecto manta infrarroja) y **velocidad del viento** (mezcla turbulenta).
+2. **Caracterización microclimática por punto de ruta:**
+   * Diferencia entre **calzada normal** (con inercia geotérmica) y **estructuras / puentes / viaductos** (enfriamiento acelerado por ambas caras).
+   * Permite marcar condicionantes combinables de **vaguada / fondo de valle** (embolsamiento de aire frío) y **umbría** (penalización térmica y ampliación automática de la ventana de vigilancia tras el amanecer).
+3. **Cruce termodinámico de humedad, lluvia previa y escarcha:**
+   * Cálculo horario del **Punto de Escarcha** para detectar formación de hielo negro por deposición directa de vapor sin precipitación.
+   * **Memoria hídrica vespertina:** Evalúa la lluvia acumulada en las horas previas de la tarde para alertar de placas por congelación de calzada mojada residual.
+   * Detección específica de **nieve**, **lluvia engelante**, **cencellada** y distinción frente a **helada seca sin placa** (para evitar gasto innecesario de fundentes).
+4. **Semáforo operativo (🟢 / 🟡 / 🟠 / 🔴) y minigráficas horarias:**
+   * Doble curva térmica nocturna (aire vs. firme estimado), umbral de saturación, barras de precipitación, cronograma de fenómenos y recomendación operativa de fundentes.
+5. **Gestión e intercambio de itinerarios:**
+   * Creación, reordenación y búsqueda geográfica de ubicaciones.
+   * Importación y exportación de rutas individuales o copias completas en formato **`.json`** y **`.csv`**.
 
 ---
 
-## 🛠️ Arquitectura del proyecto
+## 📤 Novedades `v.6.0.0` — Sistema triple para «Enviar y/o Descargar Parte»
 
-```text
-lib/
-├── main.dart               # Interfaz principal, Configuración física v5.0, Gestor de Itinerarios y renderizado seguro de láminas
-├── modelos.dart            # Modelos de datos (ConfiguracionVialidad, PuntoRuta con tipología, PrediccionPunto)
-├── servicio_clima.dart     # Petición agrupada a Open-Meteo, motor físico de Tfirme, punto de escarcha y matriz de alertas
-├── grafica_clima.dart      # Minigráfica vectorial CustomPainter (doble curva Aire/Firme, escala HR semi-fija y precipitaciones)
-├── servicio_telegram.dart  # Envío de álbumes ordenados con control anti-429, bloques de texto y copias de seguridad
-└── pantalla_ayuda.dart     # Guía operativa integrada en la aplicación
+El módulo de difusión permite distribuir el parte ejecutivo escrito y las láminas gráficas de alta resolución (1 ficha PNG por ubicación) sin depender obligatoriamente de un canal único:
 
-📦 Compilación del APK
-El repositorio compila automáticamente el instalador Android (app-release.apk) en la nube mediante GitHub Actions en cada push a la rama main:
+1. **Compartir nativo (WhatsApp, Correo electrónico, otras Apps):**
+   * Envía el lote de fichas PNG y el resumen escrito a través de la bandeja nativa del dispositivo, generando automáticamente el **asunto del correo** y copiando preventivamente el texto al portapapeles para pegarlo en álbumes de WhatsApp con un toque.
+   * Incluye respaldo automático de descarga en navegadores de escritorio (PC) que no dispongan de bandeja de compartición de archivos.
+2. **Descarga directa al dispositivo y Corta-Pega:**
+   * Guarda todas las fichas en el teléfono u ordenador con nomenclatura trazable y biunívoca congelada por lote: `AAAAMMDDHHMM_recXX_ubYY.png` (fecha/hora de generación, número de recorrido y orden de ubicación).
+   * Botón directo para copiar el parte íntegro al portapapeles sin saltos ni cortes de paginación.
+3. **Envío automático a Canal/Grupo de Telegram (opcional):**
+   * Integración directa mediante Bot API para equipos que trabajen con canales automatizados de guardia.
 
-Realiza un fork o clona este repositorio.
+---
 
-Accede a la pestaña Actions en GitHub y selecciona la última ejecución completada.
-
-Descarga el archivo app-vialidad-release desde la sección Artifacts.
-
-Para compilarlo en local con el SDK de Flutter instalado:
-
-flutter pub get
-flutter build apk --release
-```
-
-⚠️ Aviso operativo
-Esta aplicación es una herramienta de apoyo a la decisión basada en modelos meteorológicos numéricos y estimación termodinámica superficial; no sustituye a los avisos oficiales de AEMET, a sensores RWIS instalados en calzada ni a la inspección directa en carretera.
-
-**PLUS**: versión web móvil implementada (se guardan las ubicaciones de los recorridos y los parámetros de configuración, incluidas las claves de Telegram, en el almacenamiento local del teléfono (Android Chrome). URL: https://albertoreylopez-tech.github.io/app-vialidad-invernal/
-
-📄 Autoría y licencia
-(c) 2026 Alberto Rey López - Jefe Coex AB-01
-
-Distribuido bajo licencia MIT (ver archivo LICENSE). El código fuente es público y puede utilizarse, modificarse y adaptarse libremente citando expresamente al creador de la idea primigenia.
-
+## 👤 Autoría
+Desarrollado por **Alberto Rey López** mediante arquitectura Flutter multiplataforma y despliegue automatizado CI/CD en GitHub Actions.
