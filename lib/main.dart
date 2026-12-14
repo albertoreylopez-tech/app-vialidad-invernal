@@ -737,7 +737,7 @@ String _negritaUnicode(String texto) {
                   _ejecutarCompartirParte(incluirFotos: false);
                 },
                 icon: const Icon(Icons.short_text),
-                label: const Text('Compartir SOLO Texto (con Asunto)'),
+                label: const Text('Compartir SOLO Texto Informe'),
               ),
 
               const Divider(height: 22),
@@ -1139,7 +1139,7 @@ String _negritaUnicode(String texto) {
                     textoCompartido ? Icons.check : Icons.short_text,
                     color: const Color(0xFF0F2942),
                   ),
-                  label: const Text('Compartir Texto Resumen (con Asunto)'),
+                  label: const Text('Compartir Texto Resumen Informe'),
                 ),
                 const SizedBox(height: 6),
                 OutlinedButton.icon(
