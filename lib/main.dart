@@ -14,7 +14,7 @@ import 'pantalla_ayuda.dart';
 import 'servicio_clima.dart';
 import 'servicio_telegram.dart';
 
-const String kVersionApp = 'v.6.0.1';
+const String kVersionApp = 'v.6.0.2';
 
 void main() {
   runApp(const VialidadApp());
@@ -983,9 +983,8 @@ String _negritaUnicode(String texto) {
       }
       guardadas++;
       if (i < imagenes.length - 1) {
-        // Pausa de 1100 ms: garantiza marcas de tiempo correlativas en Galería y evita tope de 10 descargas en Chrome
-        await Future.delayed(const Duration(milliseconds: 1100));
-      }
+        // Pausa de 2200 ms: garantiza segundos distintos en MediaStore de Android (sin empates de parejas en Galería)
+        await Future.delayed(const Duration(milliseconds: 2200));      }
     }
     return guardadas;
   }
