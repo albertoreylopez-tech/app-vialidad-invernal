@@ -1,11 +1,12 @@
 ﻿import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'grafica_clima.dart';
 import 'modelos.dart';
@@ -13,7 +14,7 @@ import 'pantalla_ayuda.dart';
 import 'servicio_clima.dart';
 import 'servicio_telegram.dart';
 
-const String kVersionApp = 'v.5.0.6';
+const String kVersionApp = 'v.6.0.0';
 
 void main() {
   runApp(const VialidadApp());
@@ -194,6 +195,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
   bool _cargando = false;
   bool _enviandoTelegram = false;
   bool _capturandoLaminas = false;
+  String _tituloProceso = 'Procesando parte...';
   String _estadoEnvio = '';
 
   // Estado temporal para renderizar cada lámina (1 ubicación por imagen) con clave única
@@ -425,7 +427,7 @@ String _negritaUnicode(String texto) {
   }
 
 
-  List<String> _generarBloquesTexto() {
+  List<String> _generarBloquesTexto({bool dividirParaTelegram = true}) {
     final actual = _itinerarioActual;
     if (actual == null || _predicciones.isEmpty) return [];
 
@@ -560,7 +562,8 @@ String _negritaUnicode(String texto) {
       final candidatoLen =
           actualSb.length + separador.length + fichaStr.length;
 
-      if (candidatoLen > maxCaracteresPorMensaje &&
+      if (dividirParaTelegram &&
+          candidatoLen > maxCaracteresPorMensaje &&
           actualSb.toString().trim().isNotEmpty) {
         bloques.add(actualSb.toString().trim());
         actualSb = StringBuffer()
@@ -581,11 +584,79 @@ String _negritaUnicode(String texto) {
     return bloques;
   }
 
-  void _mostrarSelectorEnvioTelegram() {
-    if (_telegramToken.isEmpty || _telegramChatId.isEmpty) {
-      _mostrarDialogoTelegram();
-      return;
+  /// Texto íntegro continuo (sin cortes de paginación de Telegram) para portapapeles, WhatsApp y correo.
+  String _obtenerTextoCompletoParte() {
+    return _generarBloquesTexto(dividirParaTelegram: false).join('\n\n').trim();
+  }
+
+  /// Marca de tiempo congelada de 12 dígitos: AAAAMMDDHHMM (ej. 202612141155).
+  String _construirMarcaTiempoArchivo(DateTime dt) {
+    final anio = dt.year.toString().padLeft(4, '0');
+    final mes = dt.month.toString().padLeft(2, '0');
+    final dia = dt.day.toString().padLeft(2, '0');
+    final hora = dt.hour.toString().padLeft(2, '0');
+    final min = dt.minute.toString().padLeft(2, '0');
+    return '$anio$mes$dia$hora$min';
+  }
+
+  /// Índice 1-based del recorrido actual dentro de la lista guardada (rec01, rec02...).
+  int _obtenerNumeroRecorridoActual() {
+    final actual = _itinerarioActual;
+    if (actual == null || _itinerarios.isEmpty) return 1;
+    final idx = _itinerarios.indexWhere((it) => it.id == actual.id);
+    return idx >= 0 ? idx + 1 : 1;
+  }
+
+  /// Nombres biunívocos congelados: AAAAMMDDHHMM_recXX_ubYY.png (sin coletillas).
+  List<String> _generarNombresArchivosLote(
+      DateTime instanteCongelado, int cantidadUbicaciones) {
+    final marca = _construirMarcaTiempoArchivo(instanteCongelado);
+    final recStr = _obtenerNumeroRecorridoActual().toString().padLeft(2, '0');
+    return List<String>.generate(
+      cantidadUbicaciones,
+      (i) =>
+          '${marca}_rec${recStr}_ub${(i + 1).toString().padLeft(2, '0')}.png',
+    );
+  }
+
+  /// Asunto automático para clientes de correo electrónico (Gmail, Outlook, Mail...).
+  String _construirAsuntoCorreo(DateTime instanteCongelado) {
+    final nombreRuta = _itinerarioActual?.nombre ?? 'Itinerario';
+    final dia = instanteCongelado.day.toString().padLeft(2, '0');
+    final mes = instanteCongelado.month.toString().padLeft(2, '0');
+    final anio = instanteCongelado.year;
+    final hora = instanteCongelado.hour.toString().padLeft(2, '0');
+    final min = instanteCongelado.minute.toString().padLeft(2, '0');
+    return 'Parte Vialidad Invernal - $nombreRuta ($dia/$mes/$anio $hora:$min)';
+  }
+
+  Future<void> _copiarTextoPartePortapapeles({bool mostrarAviso = true}) async {
+    final texto = _obtenerTextoCompletoParte();
+    if (texto.isEmpty) return;
+    try {
+      await Clipboard.setData(ClipboardData(text: texto));
+      if (mostrarAviso && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+                '✅ Texto resumen copiado al portapapeles. Ya puedes pegarlo donde quieras.'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (_) {
+      if (mostrarAviso && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No se pudo acceder automáticamente al portapapeles.'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
     }
+  }
+
+  void _mostrarSelectorDifusionParte() {
     if (_predicciones.isEmpty) return;
 
     final bool hayAlertasGraves = _predicciones.any(
@@ -594,99 +665,201 @@ String _negritaUnicode(String texto) {
           p.nivelAlerta == NivelAlerta.rojo,
     );
     final int totalFotos = _predicciones.length;
+    final bool telegramConfigurado =
+        _telegramToken.isNotEmpty && _telegramChatId.isNotEmpty;
 
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Enviar Parte a Telegram'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: hayAlertasGraves
-                    ? const Color(0xFFFFF3E0)
-                    : const Color(0xFFE8F5E9),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
+        title: const Text('Enviar y/o Descargar Parte'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
                   color: hayAlertasGraves
-                      ? const Color(0xFFEF6C00)
-                      : const Color(0xFF2E7D32),
+                      ? const Color(0xFFFFF3E0)
+                      : const Color(0xFFE8F5E9),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: hayAlertasGraves
+                        ? const Color(0xFFEF6C00)
+                        : const Color(0xFF2E7D32),
+                  ),
+                ),
+                child: Text(
+                  hayAlertasGraves
+                      ? '⚠️ Alertas Naranja o Roja detectadas en pavimento. Se recomienda compartir o enviar Fichas + Texto.'
+                      : '🟢 Sin riesgo de placa deslizante ni nieve. Para noches tranquilas o helada seca suele bastar Solo Texto.',
+                  style: TextStyle(
+                    fontSize: 12.2,
+                    color: hayAlertasGraves
+                        ? const Color(0xFFE65100)
+                        : const Color(0xFF1B5E20),
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
-              child: Text(
-                hayAlertasGraves
-                    ? '⚠️ Se han detectado alertas Naranja o Roja en pavimento. Se recomienda enviar Fotos + Texto.'
-                    : '🟢 Sin riesgo de placa deslizante ni nieve. Para noches tranquilas o de helada seca suele bastar con Solo Texto.',
+              const SizedBox(height: 14),
+
+              // VÍA 1: COMPARTIR CON OTRAS APPS (WHATSAPP, CORREO, ETC.)
+              const Text(
+                '1. Compartir (WhatsApp, Correo, otras Apps)',
                 style: TextStyle(
                   fontSize: 12.5,
-                  color: hayAlertasGraves
-                      ? const Color(0xFFE65100)
-                      : const Color(0xFF1B5E20),
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF0F2942),
                 ),
               ),
-            ),
-            const SizedBox(height: 16),
-            if (hayAlertasGraves) ...[
+              const SizedBox(height: 6),
               FilledButton.icon(
                 style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF0088CC),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  backgroundColor: const Color(0xFF0F2942),
+                  padding: const EdgeInsets.symmetric(vertical: 11),
                 ),
                 onPressed: () {
                   Navigator.pop(ctx);
-                  _ejecutarEnvioTelegram(incluirFotos: true);
+                  _ejecutarCompartirParte(incluirFotos: true);
                 },
-                icon: const Icon(Icons.collections),
-                label: Text('Enviar Fotos ($totalFotos) + Texto (Recomendado)'),
+                icon: const Icon(Icons.share),
+                label: Text('Compartir Fichas ($totalFotos) + Texto'),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
                 ),
                 onPressed: () {
                   Navigator.pop(ctx);
-                  _ejecutarEnvioTelegram(incluirFotos: false);
+                  _ejecutarCompartirParte(incluirFotos: false);
                 },
-                icon: const Icon(Icons.description_outlined),
-                label: const Text('Enviar SOLO Texto'),
+                icon: const Icon(Icons.short_text),
+                label: const Text('Compartir SOLO Texto (con Asunto)'),
               ),
-            ] else ...[
-              FilledButton.icon(
+
+              const Divider(height: 22),
+
+              // VÍA 2: DESCARGA LOCAL Y PORTAPAPELES
+              const Text(
+                '2. Guardar en dispositivo y Corta-Pega',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF0F2942),
+                ),
+              ),
+              const SizedBox(height: 6),
+              FilledButton.tonalIcon(
                 style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF2E7D32),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  padding: const EdgeInsets.symmetric(vertical: 11),
                 ),
                 onPressed: () {
                   Navigator.pop(ctx);
-                  _ejecutarEnvioTelegram(incluirFotos: false);
+                  _ejecutarDescargaFichasMovil();
                 },
-                icon: const Icon(Icons.description_outlined),
-                label: const Text('Enviar SOLO Texto (Recomendado)'),
+                icon: const Icon(Icons.download),
+                label: Text('Descargar fichas al móvil ($totalFotos PNG)'),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
                 ),
                 onPressed: () {
                   Navigator.pop(ctx);
-                  _ejecutarEnvioTelegram(incluirFotos: true);
+                  _copiarTextoPartePortapapeles(mostrarAviso: true);
                 },
-                icon: const Icon(Icons.collections),
-                label: Text('Enviar Fotos ($totalFotos) + Texto'),
+                icon: const Icon(Icons.copy),
+                label: const Text('Copiar texto resumen al portapapeles'),
               ),
+
+              const Divider(height: 22),
+
+              // VÍA 3: BOT AUTOMÁTICO DE TELEGRAM
+              const Text(
+                '3. Envío automático a Canal de Telegram',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF0088CC),
+                ),
+              ),
+              const SizedBox(height: 6),
+              if (!telegramConfigurado)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _mostrarDialogoTelegram();
+                  },
+                  icon: const Icon(Icons.settings_outlined,
+                      color: Color(0xFF0088CC)),
+                  label: const Text('Configurar Bot de Telegram (opcional)'),
+                )
+              else if (hayAlertasGraves) ...[
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF0088CC),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _ejecutarEnvioTelegram(incluirFotos: true);
+                  },
+                  icon: const Icon(Icons.collections),
+                  label:
+                      Text('Telegram: Fotos ($totalFotos) + Texto (Recom.)'),
+                ),
+                const SizedBox(height: 6),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _ejecutarEnvioTelegram(incluirFotos: false);
+                  },
+                  icon: const Icon(Icons.send_outlined),
+                  label: const Text('Telegram: Enviar SOLO Texto'),
+                ),
+              ] else ...[
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF2E7D32),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _ejecutarEnvioTelegram(incluirFotos: false);
+                  },
+                  icon: const Icon(Icons.send_outlined),
+                  label: const Text('Telegram: SOLO Texto (Recomendado)'),
+                ),
+                const SizedBox(height: 6),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _ejecutarEnvioTelegram(incluirFotos: true);
+                  },
+                  icon: const Icon(Icons.collections),
+                  label: Text('Telegram: Fotos ($totalFotos) + Texto'),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancelar'),
+            child: const Text('Cerrar'),
           ),
         ],
       ),
@@ -702,121 +875,343 @@ String _negritaUnicode(String texto) {
     await Future.delayed(const Duration(milliseconds: 60));
   }
 
+  /// Motor común de renderizado PNG de alta resolución (1 lámina por ubicación).
+  Future<List<Uint8List>> _renderizarFichasPng(
+      List<PrediccionPunto> listaSnapshot) async {
+    final int totalPags = listaSnapshot.length;
+    final List<Uint8List> imagenesGeneradas = [];
 
-  Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
+    for (int i = 0; i < totalPags; i++) {
+      setState(() {
+        _puntoLaminaCaptura = null;
+        _estadoEnvio =
+            'Preparando ficha ${i + 1} de $totalPags (${listaSnapshot[i].punto.nombre})...';
+      });
+      await _esperarPintadoCompleto();
+
+      setState(() {
+        _puntoLaminaCaptura = listaSnapshot[i];
+        _paginaCapturaActual = i + 1;
+        _totalPaginasCaptura = totalPags;
+        _semillaCaptura++;
+        _estadoEnvio =
+            'Generando ficha ${i + 1} de $totalPags (${listaSnapshot[i].punto.nombre})...';
+      });
+
+      await _esperarPintadoCompleto();
+      await Future.delayed(const Duration(milliseconds: 150));
+
+      RenderRepaintBoundary? boundary = _claveCapturaPagina.currentContext
+          ?.findRenderObject() as RenderRepaintBoundary?;
+
+      if (boundary != null) {
+        boundary.markNeedsPaint();
+      }
+
+      await _esperarPintadoCompleto();
+      await Future.delayed(const Duration(milliseconds: 80));
+
+      boundary = _claveCapturaPagina.currentContext
+          ?.findRenderObject() as RenderRepaintBoundary?;
+
+      int reintentos = 0;
+      while ((boundary == null ||
+              boundary.debugNeedsPaint ||
+              boundary.size.isEmpty) &&
+          reintentos < 10) {
+        await _esperarPintadoCompleto();
+        await Future.delayed(const Duration(milliseconds: 90));
+        boundary = _claveCapturaPagina.currentContext
+            ?.findRenderObject() as RenderRepaintBoundary?;
+        reintentos++;
+      }
+
+      if (boundary == null || boundary.size.isEmpty) {
+        throw Exception(
+            'No se pudo renderizar la ficha ${i + 1} (${listaSnapshot[i].punto.nombre}).');
+      }
+
+      final ui.Image imagen = await boundary.toImage(pixelRatio: 2.5);
+      try {
+        final ByteData? byteData =
+            await imagen.toByteData(format: ui.ImageByteFormat.png);
+        if (byteData == null) {
+          throw Exception('Error al codificar PNG de la ficha ${i + 1}.');
+        }
+        final bytesCopia = Uint8List.fromList(
+          byteData.buffer.asUint8List(
+            byteData.offsetInBytes,
+            byteData.lengthInBytes,
+          ),
+        );
+        imagenesGeneradas.add(bytesCopia);
+      } finally {
+        imagen.dispose();
+      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _puntoLaminaCaptura = null;
+        _capturandoLaminas = false;
+      });
+    }
+
+    return imagenesGeneradas;
+  }
+
+  /// Guarda las imágenes localmente con formato AAAAMMDDHHMM_recXX_ubYY.png.
+  Future<int> _guardarFichasEnDispositivo(
+      List<Uint8List> imagenes, List<String> nombres) async {
+    int guardadas = 0;
+    for (int i = 0; i < imagenes.length; i++) {
+      if (mounted) {
+        setState(() {
+          _estadoEnvio =
+              'Guardando ${nombres[i]} (${i + 1}/${imagenes.length})...';
+        });
+      }
+      final resultado = await FilePicker.saveFile(
+        dialogTitle: 'Guardar ficha ${i + 1} de ${imagenes.length}',
+        fileName: nombres[i],
+        bytes: imagenes[i],
+      );
+      if (!kIsWeb && resultado == null) {
+        // Si el usuario cancela el diálogo nativo en Android APK, detenemos el lote
+        break;
+      }
+      guardadas++;
+      if (kIsWeb && i < imagenes.length - 1) {
+        // Pausa breve en navegador/PWA para que Chrome procese todas las descargas seguidas
+        await Future.delayed(const Duration(milliseconds: 280));
+      }
+    }
+    return guardadas;
+  }
+
+  /// Si en Web móvil el renderizado de muchas fichas (>5 s) caduca el toque del navegador,
+  /// ofrece un botón inmediato con las imágenes ya listas en memoria.
+  void _mostrarDialogoConfirmarCompartirWeb({
+    required ShareParams params,
+    required List<Uint8List> imagenes,
+    required List<String> nombres,
+  }) {
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('✅ Fichas listas (${imagenes.length})'),
+        content: const Text(
+          'Las fichas se han generado y el texto resumen ya está copiado en tu portapapeles.\n\n'
+          'Pulsa abajo para abrir la bandeja de WhatsApp, Correo u otras aplicaciones:',
+          style: TextStyle(fontSize: 13.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await _guardarFichasEnDispositivo(imagenes, nombres);
+            },
+            child: const Text('Descargar PNGs'),
+          ),
+          FilledButton.icon(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              try {
+                await SharePlus.instance.share(params);
+              } catch (_) {
+                await _guardarFichasEnDispositivo(imagenes, nombres);
+              }
+            },
+            icon: const Icon(Icons.share),
+            label: const Text('Elegir App'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// VÍA 1: Compartir con WhatsApp / Correo (con Asunto) / Otras Apps + copia preventiva al portapapeles.
+  Future<void> _ejecutarCompartirParte({required bool incluirFotos}) async {
+    final instanteLote = DateTime.now();
+    final asunto = _construirAsuntoCorreo(instanteLote);
+    final textoCompleto = _obtenerTextoCompletoParte();
+
+    // Copiamos preventivamente el texto al portapapeles por si WhatsApp ignora el pie de foto en álbumes
+    await _copiarTextoPartePortapapeles(mostrarAviso: false);
+
+    if (!incluirFotos) {
+      try {
+        await SharePlus.instance.share(
+          ShareParams(
+            subject: asunto,
+            title: asunto,
+            text: textoCompleto,
+          ),
+        );
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                  '📋 Tu navegador no tiene menú Compartir: el texto ya ha quedado copiado en el portapapeles.'),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+      }
+      return;
+    }
+
     final listaSnapshot = List<PrediccionPunto>.from(_predicciones);
     final totalPags = listaSnapshot.length;
 
     setState(() {
       _enviandoTelegram = true;
-      _capturandoLaminas = incluirFotos;
-      _estadoEnvio = incluirFotos
-          ? 'Preparando fichas (1/$totalPags)...'
-          : 'Preparando parte escrito...';
+      _capturandoLaminas = true;
+      _tituloProceso = 'Preparando fichas para compartir';
+      _estadoEnvio = 'Preparando fichas (1/$totalPags)...';
     });
 
+    List<Uint8List> imagenesGeneradas = [];
+    List<String> nombresArchivos = [];
+
     try {
-      final List<Uint8List> imagenesGeneradas = [];
+      imagenesGeneradas = await _renderizarFichasPng(listaSnapshot);
+      nombresArchivos =
+          _generarNombresArchivosLote(instanteLote, imagenesGeneradas.length);
 
-      if (incluirFotos) {
-        for (int i = 0; i < totalPags; i++) {
-          // Desmontamos brevemente para evitar arrastre de capas/pies de foto anteriores
-          setState(() {
-            _puntoLaminaCaptura = null;
-            _estadoEnvio =
-                'Preparando ficha ${i + 1} de $totalPags (${listaSnapshot[i].punto.nombre})...';
-          });
-          await _esperarPintadoCompleto();
+      final List<XFile> archivosCompartir = List<XFile>.generate(
+        imagenesGeneradas.length,
+        (i) => XFile.fromData(
+          imagenesGeneradas[i],
+          mimeType: 'image/png',
+        ),
+      );
 
-          // Montamos la ficha correspondiente a este índice
-          setState(() {
-            _puntoLaminaCaptura = listaSnapshot[i];
-            _paginaCapturaActual = i + 1;
-            _totalPaginasCaptura = totalPags;
-            _semillaCaptura++;
-            _estadoEnvio =
-                'Generando ficha ${i + 1} de $totalPags (${listaSnapshot[i].punto.nombre})...';
-          });
-
-          await _esperarPintadoCompleto();
-          await Future.delayed(const Duration(milliseconds: 150));
-
-          RenderRepaintBoundary? boundary = _claveCapturaPagina.currentContext
-              ?.findRenderObject() as RenderRepaintBoundary?;
-
-          if (boundary != null) {
-            boundary.markNeedsPaint();
-          }
-
-          await _esperarPintadoCompleto();
-          await Future.delayed(const Duration(milliseconds: 80));
-
-          boundary = _claveCapturaPagina.currentContext
-              ?.findRenderObject() as RenderRepaintBoundary?;
-
-          int reintentos = 0;
-          while ((boundary == null ||
-                  boundary.debugNeedsPaint ||
-                  boundary.size.isEmpty) &&
-              reintentos < 10) {
-            await _esperarPintadoCompleto();
-            await Future.delayed(const Duration(milliseconds: 90));
-            boundary = _claveCapturaPagina.currentContext
-                ?.findRenderObject() as RenderRepaintBoundary?;
-            reintentos++;
-          }
-
-          if (boundary == null || boundary.size.isEmpty) {
-            throw Exception(
-                'No se pudo renderizar la ficha ${i + 1} (${listaSnapshot[i].punto.nombre}).');
-          }
-
-          final ui.Image imagen = await boundary.toImage(pixelRatio: 2.5);
-          try {
-            final ByteData? byteData =
-                await imagen.toByteData(format: ui.ImageByteFormat.png);
-            if (byteData == null) {
-              throw Exception('Error al codificar PNG de la ficha ${i + 1}.');
-            }
-            final bytesCopia = Uint8List.fromList(
-              byteData.buffer.asUint8List(
-                byteData.offsetInBytes,
-                byteData.lengthInBytes,
-              ),
-            );
-            imagenesGeneradas.add(bytesCopia);
-          } finally {
-            imagen.dispose();
-          }
-        }
-
-        if (mounted) {
-          setState(() {
-            _puntoLaminaCaptura = null;
-            _capturandoLaminas = false;
-          });
-        }
-      }
-
-      final bloquesTexto = _generarBloquesTexto();
-
-      await ServicioTelegram.enviarParteCompleto(
-        token: _telegramToken,
-        chatId: _telegramChatId,
-        imagenesPng: imagenesGeneradas,
-        bloquesTexto: bloquesTexto,
-        onProgreso: (msg) {
-          if (mounted) setState(() => _estadoEnvio = msg);
-        },
+      final params = ShareParams(
+        files: archivosCompartir,
+        fileNameOverrides: nombresArchivos,
+        subject: asunto,
+        title: asunto,
+        text: textoCompleto,
       );
 
       if (mounted) {
-        final resumenEnvio = incluirFotos
-            ? '${imagenesGeneradas.length} imagen(es) + ${bloquesTexto.length} mensaje(s) de texto'
-            : '${bloquesTexto.length} mensaje(s) de texto (sin imágenes)';
+        setState(() {
+          _enviandoTelegram = false;
+          _capturandoLaminas = false;
+          _puntoLaminaCaptura = null;
+          _estadoEnvio = '';
+        });
+      }
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            duration: Duration(seconds: 5),
+            content: Text(
+                '📋 Texto copiado también al portapapeles (pégalo si WhatsApp no lo adjunta al álbum).'),
+            backgroundColor: Color(0xFF0F2942),
+          ),
+        );
+      }
+
+      await SharePlus.instance.share(params);
+    } catch (e) {
+      final errStr = e.toString();
+      if (mounted) {
+        setState(() {
+          _enviandoTelegram = false;
+          _capturandoLaminas = false;
+          _puntoLaminaCaptura = null;
+          _estadoEnvio = '';
+        });
+      }
+
+      if (imagenesGeneradas.isNotEmpty) {
+        if (kIsWeb && errStr.contains('NotAllowedError')) {
+          final List<XFile> archivosCompartir = List<XFile>.generate(
+            imagenesGeneradas.length,
+            (i) => XFile.fromData(
+              imagenesGeneradas[i],
+              mimeType: 'image/png',
+            ),
+          );
+          _mostrarDialogoConfirmarCompartirWeb(
+            params: ShareParams(
+              files: archivosCompartir,
+              fileNameOverrides: nombresArchivos,
+              subject: asunto,
+              title: asunto,
+              text: textoCompleto,
+            ),
+            imagenes: imagenesGeneradas,
+            nombres: nombresArchivos,
+          );
+        } else {
+          // Respaldo automático en PC si el navegador de escritorio no soporta compartir archivos
+          final guardadas = await _guardarFichasEnDispositivo(
+              imagenesGeneradas, nombresArchivos);
+          if (mounted && guardadas > 0) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                duration: const Duration(seconds: 6),
+                content: Text(
+                    '💻 Menú compartir no disponible en este navegador: descargadas $guardadas fichas y texto copiado al portapapeles.'),
+                backgroundColor: Colors.green,
+              ),
+            );
+          }
+        }
+      } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('✅ Parte enviado: $resumenEnvio'),
+            content: Text('❌ ${_limpiarError(e)}'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted && _enviandoTelegram) {
+        setState(() {
+          _enviandoTelegram = false;
+          _capturandoLaminas = false;
+          _puntoLaminaCaptura = null;
+          _estadoEnvio = '';
+        });
+      }
+    }
+  }
+
+  /// VÍA 2: Descargar fichas al dispositivo con nomenclatura exacta AAAAMMDDHHMM_recXX_ubYY.png.
+  Future<void> _ejecutarDescargaFichasMovil() async {
+    final instanteLote = DateTime.now();
+    final listaSnapshot = List<PrediccionPunto>.from(_predicciones);
+    final totalPags = listaSnapshot.length;
+
+    setState(() {
+      _enviandoTelegram = true;
+      _capturandoLaminas = true;
+      _tituloProceso = 'Generando y descargando fichas';
+      _estadoEnvio = 'Preparando fichas (1/$totalPags)...';
+    });
+
+    try {
+      final imagenesGeneradas = await _renderizarFichasPng(listaSnapshot);
+      final nombresArchivos =
+          _generarNombresArchivosLote(instanteLote, imagenesGeneradas.length);
+
+      final guardadas =
+          await _guardarFichasEnDispositivo(imagenesGeneradas, nombresArchivos);
+
+      if (mounted && guardadas > 0) {
+        final ejemplo = nombresArchivos.first;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 5),
+            content: Text(
+                '✅ $guardadas ficha(s) guardada(s) en Descargas ($ejemplo${guardadas > 1 ? '...' : ''})'),
             backgroundColor: Colors.green,
           ),
         );
@@ -842,6 +1237,72 @@ String _negritaUnicode(String texto) {
     }
   }
 
+  /// VÍA 3: Envío automático a Telegram mediante Bot.
+  Future<void> _ejecutarEnvioTelegram({required bool incluirFotos}) async {
+    if (_telegramToken.isEmpty || _telegramChatId.isEmpty) {
+      _mostrarDialogoTelegram();
+      return;
+    }
+
+    final listaSnapshot = List<PrediccionPunto>.from(_predicciones);
+    final totalPags = listaSnapshot.length;
+
+    setState(() {
+      _enviandoTelegram = true;
+      _capturandoLaminas = incluirFotos;
+      _tituloProceso = 'Procesando envío a Telegram';
+      _estadoEnvio = incluirFotos
+          ? 'Preparando fichas (1/$totalPags)...'
+          : 'Preparando parte escrito...';
+    });
+
+    try {
+      final List<Uint8List> imagenesGeneradas =
+          incluirFotos ? await _renderizarFichasPng(listaSnapshot) : [];
+
+      final bloquesTexto = _generarBloquesTexto(dividirParaTelegram: true);
+
+      await ServicioTelegram.enviarParteCompleto(
+        token: _telegramToken,
+        chatId: _telegramChatId,
+        imagenesPng: imagenesGeneradas,
+        bloquesTexto: bloquesTexto,
+        onProgreso: (msg) {
+          if (mounted) setState(() => _estadoEnvio = msg);
+        },
+      );
+
+      if (mounted) {
+        final resumenEnvio = incluirFotos
+            ? '${imagenesGeneradas.length} imagen(es) + ${bloquesTexto.length} mensaje(s) de texto'
+            : '${bloquesTexto.length} mensaje(s) de texto (sin imágenes)';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('✅ Parte enviado a Telegram: $resumenEnvio'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('❌ ${_limpiarError(e)}'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _enviandoTelegram = false;
+          _capturandoLaminas = false;
+          _puntoLaminaCaptura = null;
+          _estadoEnvio = '';
+        });
+      }
+    }
+  }
 
   
   void _mostrarAyudaTelegram() {
@@ -1131,8 +1592,34 @@ String _negritaUnicode(String texto) {
           appBar: AppBar(
             backgroundColor: const Color(0xFF0F2942),
             foregroundColor: Colors.white,
-            title: const Text('Vialidad Invernal',
-                style: TextStyle(fontWeight: FontWeight.bold)),
+            title: Row(
+              children: [
+                const Flexible(
+                  child: Text(
+                    'Vialidad Invernal',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1E4973),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    kVersionApp,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white70,
+                    ),
+                  ),
+                ),
+              ],
+            ),
             actions: [
               IconButton(
                 tooltip: 'Actualizar previsión',
@@ -1253,7 +1740,7 @@ String _negritaUnicode(String texto) {
                               _enviandoTelegram ||
                               _predicciones.isEmpty)
                           ? null
-                          : _mostrarSelectorEnvioTelegram,
+                          : _mostrarSelectorDifusionParte,
                       icon: _enviandoTelegram
                           ? const SizedBox(
                               width: 20,
@@ -1265,7 +1752,7 @@ String _negritaUnicode(String texto) {
                       label: Text(
                         _enviandoTelegram
                             ? _estadoEnvio
-                            : 'Enviar Parte a Telegram',
+                            : 'Enviar y/o Descargar Parte',
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                             fontSize: 15, fontWeight: FontWeight.bold),
@@ -1325,9 +1812,10 @@ String _negritaUnicode(String texto) {
                         color: Color(0xFF0088CC),
                       ),
                       const SizedBox(height: 16),
-                      const Text(
-                        'Procesando envío a Telegram',
-                        style: TextStyle(
+                      Text(
+                        _tituloProceso,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 16,
                           color: Color(0xFF0F2942),
