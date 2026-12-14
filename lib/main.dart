@@ -14,7 +14,7 @@ import 'pantalla_ayuda.dart';
 import 'servicio_clima.dart';
 import 'servicio_telegram.dart';
 
-const String kVersionApp = 'v.6.0.0';
+const String kVersionApp = 'v.6.0.1';
 
 void main() {
   runApp(const VialidadApp());
@@ -960,7 +960,8 @@ String _negritaUnicode(String texto) {
     return imagenesGeneradas;
   }
 
-  /// Guarda las imágenes localmente con formato AAAAMMDDHHMM_recXX_ubYY.png.
+  /// Guarda las imágenes localmente en orden natural (ub01 -> ubN) con pausa de 1.1 s
+  /// para evitar adelantamientos de escritura en galería y bloqueos del navegador en lotes grandes (50+).
   Future<int> _guardarFichasEnDispositivo(
       List<Uint8List> imagenes, List<String> nombres) async {
     int guardadas = 0;
@@ -981,66 +982,237 @@ String _negritaUnicode(String texto) {
         break;
       }
       guardadas++;
-      if (kIsWeb && i < imagenes.length - 1) {
-        // Pausa breve en navegador/PWA para que Chrome procese todas las descargas seguidas
-        await Future.delayed(const Duration(milliseconds: 280));
+      if (i < imagenes.length - 1) {
+        // Pausa de 1100 ms: garantiza marcas de tiempo correlativas en Galería y evita tope de 10 descargas en Chrome
+        await Future.delayed(const Duration(milliseconds: 1100));
       }
     }
     return guardadas;
   }
 
-  /// Si en Web móvil el renderizado de muchas fichas (>5 s) caduca el toque del navegador,
-  /// ofrece un botón inmediato con las imágenes ya listas en memoria.
-  void _mostrarDialogoConfirmarCompartirWeb({
-    required ShareParams params,
+  /// Panel interactivo de envío por álbumes (bloques de máx. 10 imágenes).
+  /// Evita el límite duro de 10 archivos de Chrome Web Share API, evita la caducidad del clic (>5 s)
+  /// y jamás fuerza descargas no deseadas al intentar compartir en el móvil.
+  void _mostrarPanelAlbumesCompartir({
     required List<Uint8List> imagenes,
     required List<String> nombres,
+    required String asunto,
+    required String textoCompleto,
   }) {
     if (!mounted) return;
+
+    const int tamanoMaxAlbum = 10;
+    final int totalFotos = imagenes.length;
+    final int totalAlbumes = (totalFotos / tamanoMaxAlbum).ceil();
+    final Set<int> albumesEnviados = <int>{};
+    bool textoCompartido = false;
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('✅ Fichas listas (${imagenes.length})'),
-        content: const Text(
-          'Las fichas se han generado y el texto resumen ya está copiado en tu portapapeles.\n\n'
-          'Pulsa abajo para abrir la bandeja de WhatsApp, Correo u otras aplicaciones:',
-          style: TextStyle(fontSize: 13.5),
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setStateDialog) => AlertDialog(
+          title: Text('✅ Fichas listas ($totalFotos ubic.)'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  totalAlbumes > 1
+                      ? 'Para enviar más de 10 fichas sin recortes del navegador, compártelas en $totalAlbumes álbumes consecutivos y envía o copia el resumen escrito:'
+                      : 'Pulsa para abrir la bandeja de WhatsApp, Correo u otra aplicación con las fichas generadas:',
+                  style: const TextStyle(fontSize: 13, color: Colors.black87),
+                ),
+                const SizedBox(height: 12),
+
+                // Botones dinámicos por cada álbum de hasta 10 fichas (soporta 12, 30, 50+ ubicaciones)
+                for (int idx = 0; idx < totalAlbumes; idx++) ...[
+                  Builder(
+                    builder: (_) {
+                      final int inicio = idx * tamanoMaxAlbum;
+                      final int fin = (inicio + tamanoMaxAlbum > totalFotos)
+                          ? totalFotos
+                          : inicio + tamanoMaxAlbum;
+                      final bool yaEnviado = albumesEnviados.contains(idx);
+
+                      final String etiquetaBoton = totalAlbumes == 1
+                          ? (yaEnviado
+                              ? 'Volver a compartir Fichas ($totalFotos)'
+                              : 'Compartir Fichas ($totalFotos)')
+                          : 'Álbum ${idx + 1}/$totalAlbumes (Ubic. ${inicio + 1} a $fin)';
+
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: yaEnviado
+                                ? const Color(0xFF2E7D32)
+                                : const Color(0xFF0F2942),
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                          ),
+                          onPressed: () async {
+                            final subImgs = imagenes.sublist(inicio, fin);
+                            final subNombres = nombres.sublist(inicio, fin);
+                            final archivosX = List<XFile>.generate(
+                              subImgs.length,
+                              (j) => XFile.fromData(
+                                subImgs[j],
+                                mimeType: 'image/png',
+                              ),
+                            );
+
+                            final asuntoLote = totalAlbumes > 1
+                                ? '$asunto [Álbum ${idx + 1}/$totalAlbumes]'
+                                : asunto;
+
+                            try {
+                              await SharePlus.instance.share(
+                                ShareParams(
+                                  files: archivosX,
+                                  fileNameOverrides: subNombres,
+                                  subject: asuntoLote,
+                                  title: asuntoLote,
+                                  // Si cabe en 1 solo álbum adjuntamos también texto para clientes de Correo
+                                  text: totalAlbumes == 1 ? textoCompleto : null,
+                                ),
+                              );
+                              setStateDialog(() => albumesEnviados.add(idx));
+                            } catch (err) {
+                              final msg = err.toString();
+                              // Si el usuario simplemente cerró la bandeja sin elegir app (AbortError), no es error
+                              if (msg.contains('AbortError') ||
+                                  msg.contains('canceled') ||
+                                  msg.contains('cancelled')) {
+                                return;
+                              }
+                              if (ctx.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    duration: Duration(seconds: 5),
+                                    content: Text(
+                                        '⚠️ Este navegador (ej. PC escritorio) no admite compartir archivos directos. Usa el botón «Guardar PNGs» de abajo.'),
+                                    backgroundColor: Colors.orange,
+                                  ),
+                                );
+                              }
+                            }
+                          },
+                          icon: Icon(
+                              yaEnviado ? Icons.check_circle : Icons.collections),
+                          label: Text(etiquetaBoton),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+
+                const Divider(height: 18),
+                const Text(
+                  'Texto resumen del parte (íntegro):',
+                  style: TextStyle(
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0F2942),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                  onPressed: () async {
+                    try {
+                      await SharePlus.instance.share(
+                        ShareParams(
+                          subject: asunto,
+                          title: asunto,
+                          text: textoCompleto,
+                        ),
+                      );
+                      setStateDialog(() => textoCompartido = true);
+                    } catch (_) {
+                      await _copiarTextoPartePortapapeles(mostrarAviso: true);
+                    }
+                  },
+                  icon: Icon(
+                    textoCompartido ? Icons.check : Icons.short_text,
+                    color: const Color(0xFF0F2942),
+                  ),
+                  label: const Text('Compartir Texto Resumen (con Asunto)'),
+                ),
+                const SizedBox(height: 6),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                  onPressed: () =>
+                      _copiarTextoPartePortapapeles(mostrarAviso: true),
+                  icon: const Icon(Icons.copy),
+                  label: const Text('Copiar Texto al portapapeles'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _ejecutarDescargaListaPrevia(imagenes, nombres);
+              },
+              icon: const Icon(Icons.download, size: 18),
+              label: const Text('Guardar PNGs'),
+            ),
+            FilledButton.tonal(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cerrar'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await _guardarFichasEnDispositivo(imagenes, nombres);
-            },
-            child: const Text('Descargar PNGs'),
-          ),
-          FilledButton.icon(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              try {
-                await SharePlus.instance.share(params);
-              } catch (_) {
-                await _guardarFichasEnDispositivo(imagenes, nombres);
-              }
-            },
-            icon: const Icon(Icons.share),
-            label: const Text('Elegir App'),
-          ),
-        ],
       ),
     );
   }
 
-  /// VÍA 1: Compartir con WhatsApp / Correo (con Asunto) / Otras Apps + copia preventiva al portapapeles.
+  /// Permite guardar en dispositivo fichas ya renderizadas en memoria (respaldo manual para PC).
+  Future<void> _ejecutarDescargaListaPrevia(
+      List<Uint8List> imagenes, List<String> nombres) async {
+    setState(() {
+      _enviandoTelegram = true;
+      _capturandoLaminas = false;
+      _tituloProceso = 'Guardando fichas en dispositivo';
+      _estadoEnvio = 'Iniciando guardado...';
+    });
+    try {
+      final guardadas = await _guardarFichasEnDispositivo(imagenes, nombres);
+      if (mounted && guardadas > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 5),
+            content: Text(
+                '✅ $guardadas ficha(s) guardada(s) en Descargas (${nombres.first}${guardadas > 1 ? '...' : ''})'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _enviandoTelegram = false;
+          _estadoEnvio = '';
+        });
+      }
+    }
+  }
+
+  /// VÍA 1: Compartir con WhatsApp / Correo (con Asunto) / Otras Apps.
+  /// Sin tocar el portapapeles de antemano para no disparar la burbuja truncada de Android/Motorola.
   Future<void> _ejecutarCompartirParte({required bool incluirFotos}) async {
     final instanteLote = DateTime.now();
     final asunto = _construirAsuntoCorreo(instanteLote);
     final textoCompleto = _obtenerTextoCompletoParte();
 
-    // Copiamos preventivamente el texto al portapapeles por si WhatsApp ignora el pie de foto en álbumes
-    await _copiarTextoPartePortapapeles(mostrarAviso: false);
-
     if (!incluirFotos) {
+      // Llamada limpia e inmediata en el mismo toque del usuario (sin Clipboard previo)
       try {
         await SharePlus.instance.share(
           ShareParams(
@@ -1049,12 +1221,19 @@ String _negritaUnicode(String texto) {
             text: textoCompleto,
           ),
         );
-      } catch (_) {
+      } catch (err) {
+        final msg = err.toString();
+        if (msg.contains('AbortError') ||
+            msg.contains('canceled') ||
+            msg.contains('cancelled')) {
+          return;
+        }
+        await _copiarTextoPartePortapapeles(mostrarAviso: false);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text(
-                  '📋 Tu navegador no tiene menú Compartir: el texto ya ha quedado copiado en el portapapeles.'),
+                  '📋 Menú compartir no disponible en este navegador: texto copiado íntegro al portapapeles.'),
               backgroundColor: Colors.green,
             ),
           );
@@ -1081,22 +1260,6 @@ String _negritaUnicode(String texto) {
       nombresArchivos =
           _generarNombresArchivosLote(instanteLote, imagenesGeneradas.length);
 
-      final List<XFile> archivosCompartir = List<XFile>.generate(
-        imagenesGeneradas.length,
-        (i) => XFile.fromData(
-          imagenesGeneradas[i],
-          mimeType: 'image/png',
-        ),
-      );
-
-      final params = ShareParams(
-        files: archivosCompartir,
-        fileNameOverrides: nombresArchivos,
-        subject: asunto,
-        title: asunto,
-        text: textoCompleto,
-      );
-
       if (mounted) {
         setState(() {
           _enviandoTelegram = false;
@@ -1106,20 +1269,34 @@ String _negritaUnicode(String texto) {
         });
       }
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            duration: Duration(seconds: 5),
-            content: Text(
-                '📋 Texto copiado también al portapapeles (pégalo si WhatsApp no lo adjunta al álbum).'),
-            backgroundColor: Color(0xFF0F2942),
+      // En APK nativa con <= 10 fichas se puede abrir la bandeja directamente sin caducidad de clic;
+      // en Web/PWA o con > 10 fichas abrimos el panel de álbumes para un envío 100 % fiable.
+      if (!kIsWeb && imagenesGeneradas.length <= 10) {
+        final archivosX = List<XFile>.generate(
+          imagenesGeneradas.length,
+          (i) => XFile.fromData(
+            imagenesGeneradas[i],
+            mimeType: 'image/png',
           ),
         );
+        await SharePlus.instance.share(
+          ShareParams(
+            files: archivosX,
+            fileNameOverrides: nombresArchivos,
+            subject: asunto,
+            title: asunto,
+            text: textoCompleto,
+          ),
+        );
+      } else {
+        _mostrarPanelAlbumesCompartir(
+          imagenes: imagenesGeneradas,
+          nombres: nombresArchivos,
+          asunto: asunto,
+          textoCompleto: textoCompleto,
+        );
       }
-
-      await SharePlus.instance.share(params);
     } catch (e) {
-      final errStr = e.toString();
       if (mounted) {
         setState(() {
           _enviandoTelegram = false;
@@ -1127,44 +1304,6 @@ String _negritaUnicode(String texto) {
           _puntoLaminaCaptura = null;
           _estadoEnvio = '';
         });
-      }
-
-      if (imagenesGeneradas.isNotEmpty) {
-        if (kIsWeb && errStr.contains('NotAllowedError')) {
-          final List<XFile> archivosCompartir = List<XFile>.generate(
-            imagenesGeneradas.length,
-            (i) => XFile.fromData(
-              imagenesGeneradas[i],
-              mimeType: 'image/png',
-            ),
-          );
-          _mostrarDialogoConfirmarCompartirWeb(
-            params: ShareParams(
-              files: archivosCompartir,
-              fileNameOverrides: nombresArchivos,
-              subject: asunto,
-              title: asunto,
-              text: textoCompleto,
-            ),
-            imagenes: imagenesGeneradas,
-            nombres: nombresArchivos,
-          );
-        } else {
-          // Respaldo automático en PC si el navegador de escritorio no soporta compartir archivos
-          final guardadas = await _guardarFichasEnDispositivo(
-              imagenesGeneradas, nombresArchivos);
-          if (mounted && guardadas > 0) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                duration: const Duration(seconds: 6),
-                content: Text(
-                    '💻 Menú compartir no disponible en este navegador: descargadas $guardadas fichas y texto copiado al portapapeles.'),
-                backgroundColor: Colors.green,
-              ),
-            );
-          }
-        }
-      } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('❌ ${_limpiarError(e)}'),
@@ -1183,7 +1322,6 @@ String _negritaUnicode(String texto) {
       }
     }
   }
-
   /// VÍA 2: Descargar fichas al dispositivo con nomenclatura exacta AAAAMMDDHHMM_recXX_ubYY.png.
   Future<void> _ejecutarDescargaFichasMovil() async {
     final instanteLote = DateTime.now();
