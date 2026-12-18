@@ -3349,21 +3349,7 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
                       ),
                     ],
                   ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: _nubesFrenoCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Nubes bajas freno (%)',
-                            helperText: 'Recomendado: 70',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                      
                   const SizedBox(height: 10),
                   Row(
                     children: [
