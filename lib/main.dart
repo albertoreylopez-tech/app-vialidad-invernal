@@ -14,7 +14,7 @@ import 'pantalla_ayuda.dart';
 import 'servicio_clima.dart';
 import 'servicio_telegram.dart';
 
-const String kVersionApp = 'v.6.0.2';
+const String kVersionApp = 'v.6.1.0';
 
 void main() {
   runApp(const VialidadApp());
@@ -504,7 +504,7 @@ String _negritaUnicode(String texto) {
         ..writeln(
             '   • Aire mín: ${_negritaUnicode('${p.tempMinMadrugada.toStringAsFixed(1)}°C')} | Firme est.: ${_negritaUnicode('${p.tempFirmeMin.toStringAsFixed(1)}°C')} ($horaCorta) | HR: ${_negritaUnicode('${p.humedadRelativaMin}%')} | P. Escarcha: ${_negritaUnicode('${p.puntoEscarchaMin.toStringAsFixed(1)}°C')}')
         ..writeln(
-            '   • Prev. $horaCorta: ${p.descripcionMeteoro} (Nubes bajas: ${p.nubosidadBajaMin}%) | Viento: ${p.vientoMedioMin.round()} km/h (rachas ${p.rachaVientoMin.round()})$precip');
+            '   • Prev. $horaCorta: ${p.descripcionMeteoro} (Nub. ef.: ${p.nubosidadEfectivaMin}% [B:${p.nubosidadBajaMin} M:${p.nubosidadMediaMin} A:${p.nubosidadAltaMin}]) | Viento: ${p.vientoMedioMin.round()} km/h (rachas ${p.rachaVientoMin.round()})$precip');
       if (p.tieneCalzadaMojadaPrevia) {
         f.writeln(
             '   • 💧 Lluvia acum.: tarde previa ${p.lluviaPreviaVespertinaMm} mm | noche ${p.lluviaNocturnaAcumuladaMm} mm');
@@ -2439,7 +2439,7 @@ class _TarjetaPuntoClima extends StatelessWidget {
                   children: [
                     Flexible(
                       child: Text(
-                        '☁️ ${prediccion.descripcionMeteoro} (nubes bajas ${prediccion.nubosidadBajaMin}%)',
+                        '☁️ ${prediccion.descripcionMeteoro} (nub. ef. ${prediccion.nubosidadEfectivaMin}% · B${prediccion.nubosidadBajaMin}/M${prediccion.nubosidadMediaMin}/A${prediccion.nubosidadAltaMin})',
                         style: const TextStyle(
                             fontSize: 11.5, fontWeight: FontWeight.w600),
                       ),
@@ -2664,6 +2664,13 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
 
   late TextEditingController _vientoFrenoCtrl;
   late TextEditingController _nubesFrenoCtrl;
+  late TextEditingController _pesoBajasCtrl;
+  late TextEditingController _pesoMediasCtrl;
+  late TextEditingController _pesoAltasCtrl;
+
+  late TextEditingController _inerciaCalzadaCtrl;
+  late TextEditingController _inerciaEstructuraCtrl;
+  late TextEditingController _gananciaSolarCtrl;
 
   late TextEditingController _margenEscarchaCtrl;
   late TextEditingController _hrSaturacionCtrl;
@@ -2701,6 +2708,19 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
         text: c.vientoFrenoRadiativoKmh.toStringAsFixed(0));
     _nubesFrenoCtrl =
         TextEditingController(text: c.nubesFrenoRadiativoPct.toString());
+    _pesoBajasCtrl =
+        TextEditingController(text: c.pesoNubesBajasPct.toString());
+    _pesoMediasCtrl =
+        TextEditingController(text: c.pesoNubesMediasPct.toString());
+    _pesoAltasCtrl =
+        TextEditingController(text: c.pesoNubesAltasPct.toString());
+
+    _inerciaCalzadaCtrl =
+        TextEditingController(text: c.inerciaCalzadaHoras.toStringAsFixed(1));
+    _inerciaEstructuraCtrl = TextEditingController(
+        text: c.inerciaEstructuraHoras.toStringAsFixed(1));
+    _gananciaSolarCtrl =
+        TextEditingController(text: c.gananciaSolarMaxC.toStringAsFixed(1));
 
     _margenEscarchaCtrl =
         TextEditingController(text: c.margenPuntoEscarcha.toStringAsFixed(1));
@@ -2726,6 +2746,12 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
     _topeAcumuladoCtrl.dispose();
     _vientoFrenoCtrl.dispose();
     _nubesFrenoCtrl.dispose();
+    _pesoBajasCtrl.dispose();
+    _pesoMediasCtrl.dispose();
+    _pesoAltasCtrl.dispose();
+    _inerciaCalzadaCtrl.dispose();
+    _inerciaEstructuraCtrl.dispose();
+    _gananciaSolarCtrl.dispose();
     _margenEscarchaCtrl.dispose();
     _hrSaturacionCtrl.dispose();
     _horasLluviaPrevCtrl.dispose();
@@ -2752,6 +2778,13 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
 
     final vFreno = _parseDouble(_vientoFrenoCtrl);
     final nFreno = _parseInt(_nubesFrenoCtrl);
+    final pBajas = _parseInt(_pesoBajasCtrl);
+    final pMedias = _parseInt(_pesoMediasCtrl);
+    final pAltas = _parseInt(_pesoAltasCtrl);
+
+    final tauCalz = _parseDouble(_inerciaCalzadaCtrl);
+    final tauEstr = _parseDouble(_inerciaEstructuraCtrl);
+    final gSolar = _parseDouble(_gananciaSolarCtrl);
 
     final mEsc = _parseDouble(_margenEscarchaCtrl);
     final hrSat = _parseInt(_hrSaturacionCtrl);
@@ -2770,6 +2803,12 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
       tope,
       vFreno,
       nFreno,
+      pBajas,
+      pMedias,
+      pAltas,
+      tauCalz,
+      tauEstr,
+      gSolar,
       mEsc,
       hrSat,
       hLluvia,
@@ -2797,11 +2836,36 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
       return;
     }
 
-    if (hrSat! < 60 || hrSat > 100 || nFreno! < 10 || nFreno > 100) {
+    if (hrSat! < 60 ||
+        hrSat > 100 ||
+        nFreno! < 10 ||
+        nFreno > 100 ||
+        pBajas! < 0 ||
+        pBajas > 100 ||
+        pMedias! < 0 ||
+        pMedias > 100 ||
+        pAltas! < 0 ||
+        pAltas > 100) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-              'Revisa los porcentajes: HR saturación (60–100%) y nubosidad baja (10–100%).'),
+              'Revisa los porcentajes: HR (60–100%), freno nubosidad efectiva (10–100%) y pesos de nubes (0–100%).'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    if (tauCalz! < 0.3 ||
+        tauCalz > 12.0 ||
+        tauEstr! < 0.3 ||
+        tauEstr > 12.0 ||
+        gSolar! < 0.0 ||
+        gSolar > 20.0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Revisa la inercia térmica (entre 0.3 y 12.0 h) y la ganancia solar diurna (0 a 20 °C).'),
           backgroundColor: Colors.red,
         ),
       );
@@ -2822,6 +2886,12 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
       topeCaidaAcumulada: tope!,
       vientoFrenoRadiativoKmh: vFreno!,
       nubesFrenoRadiativoPct: nFreno,
+      pesoNubesBajasPct: pBajas,
+      pesoNubesMediasPct: pMedias,
+      pesoNubesAltasPct: pAltas,
+      inerciaCalzadaHoras: tauCalz,
+      inerciaEstructuraHoras: tauEstr,
+      gananciaSolarMaxC: gSolar,
       margenPuntoEscarcha: mEsc!,
       umbralHrSaturacion: hrSat,
       horasLluviaPrevia: hLluvia!.clamp(1, 18),
@@ -2856,6 +2926,12 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
       _topeAcumuladoCtrl.text = '3.0';
       _vientoFrenoCtrl.text = '16';
       _nubesFrenoCtrl.text = '70';
+      _pesoBajasCtrl.text = '100';
+      _pesoMediasCtrl.text = '55';
+      _pesoAltasCtrl.text = '20';
+      _inerciaCalzadaCtrl.text = '3.5';
+      _inerciaEstructuraCtrl.text = '1.2';
+      _gananciaSolarCtrl.text = '7.0';
       _margenEscarchaCtrl.text = '0.3';
       _hrSaturacionCtrl.text = '95';
       _horasLluviaPrevCtrl.text = '6';
@@ -3134,10 +3210,115 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
 
                   const Divider(height: 28),
                   const Text(
-                    '4. Freno atmosférico, escarcha y calzada mojada',
+                    '4. Inercia térmica del pavimento y recarga solar diurna',
                     style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                   ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Integra la memoria térmica desde el amanecer previo. La ganancia solar se anula automáticamente en puntos marcados como Umbría.',
+                    style: TextStyle(fontSize: 12.2, color: Colors.black54),
+                  ),
                   const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _inerciaCalzadaCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Inercia calzada (h)',
+                            helperText: 'Recomendado: 3.5',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _inerciaEstructuraCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Inercia puente (h)',
+                            helperText: 'Recomendado: 1.2',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _gananciaSolarCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Recarga sol (°C)',
+                            helperText: 'Recomendado: 7.0',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  const Divider(height: 28),
+                  const Text(
+                    '5. Freno atmosférico (nubes 3 capas), escarcha y lluvia',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Pesos de efecto manta infrarroja por altura nubosa para calcular la Nubosidad Efectiva (%).',
+                    style: TextStyle(fontSize: 12.2, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _pesoBajasCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Peso N. Bajas (%)',
+                            helperText: 'Recom.: 100',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _pesoMediasCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Peso N. Medias (%)',
+                            helperText: 'Recom.: 55',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _pesoAltasCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Peso N. Altas (%)',
+                            helperText: 'Recom.: 20',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
                       Expanded(
@@ -3153,6 +3334,21 @@ class _PantallaConfiguracionState extends State<PantallaConfiguracion> {
                           ),
                         ),
                       ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _nubesFrenoCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Nub. efectiva freno (%)',
+                            helperText: 'Recomendado: 70',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: TextField(
