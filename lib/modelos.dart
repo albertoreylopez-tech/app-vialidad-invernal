@@ -18,11 +18,19 @@ class ConfiguracionVialidad {
   final double suplementoUmbria; // Recomendado: 1.0 °C
   final double topeCaidaAcumulada; // Recomendado: 3.0 °C (máximo total combinando factores)
 
-  // 4. Atenuación atmosférica (freno al enfriamiento radiativo)
+  // 4. Atenuación atmosférica y pesos radiativos por piso nuboso
   final double vientoFrenoRadiativoKmh; // Recomendado: 16.0 km/h
-  final int nubesFrenoRadiativoPct; // Recomendado: 70 %
+  final int nubesFrenoRadiativoPct; // Umbral sobre Nubosidad Efectiva (Recomendado: 70 %)
+  final int pesoNubesBajasPct; // Recomendado: 100 %
+  final int pesoNubesMediasPct; // Recomendado: 55 %
+  final int pesoNubesAltasPct; // Recomendado: 20 %
 
-  // 5. Condensación / Escarcha y Lluvia previa (calzada mojada)
+  // 5. Inercia térmica del pavimento (constante tau en horas) y recarga solar diurna
+  final double inerciaCalzadaHoras; // Recomendado: 3.5 h
+  final double inerciaEstructuraHoras; // Recomendado: 1.2 h
+  final double gananciaSolarMaxC; // Sobretemperatura máx. a 1000 W/m² en calma (Recomendado: 7.0 °C; 0 en umbría)
+
+  // 6. Condensación / Escarcha y Lluvia previa (calzada mojada)
   final double margenPuntoEscarcha; // Tfirme <= Tf + margen (Recomendado: 0.3 °C)
   final int umbralHrSaturacion; // HR de saturación práctica y referencia eje HR (Recomendado: 95 %)
   final int horasLluviaPrevia; // Ventana vespertina previa al inicio nocturno (Recomendado: 6 h)
@@ -43,6 +51,12 @@ class ConfiguracionVialidad {
     this.topeCaidaAcumulada = 3.0,
     this.vientoFrenoRadiativoKmh = 16.0,
     this.nubesFrenoRadiativoPct = 70,
+    this.pesoNubesBajasPct = 100,
+    this.pesoNubesMediasPct = 55,
+    this.pesoNubesAltasPct = 20,
+    this.inerciaCalzadaHoras = 3.5,
+    this.inerciaEstructuraHoras = 1.2,
+    this.gananciaSolarMaxC = 7.0,
     this.margenPuntoEscarcha = 0.3,
     this.umbralHrSaturacion = 95,
     this.horasLluviaPrevia = 6,
@@ -64,6 +78,12 @@ class ConfiguracionVialidad {
         'topeCaidaAcumulada': topeCaidaAcumulada,
         'vientoFrenoRadiativoKmh': vientoFrenoRadiativoKmh,
         'nubesFrenoRadiativoPct': nubesFrenoRadiativoPct,
+        'pesoNubesBajasPct': pesoNubesBajasPct,
+        'pesoNubesMediasPct': pesoNubesMediasPct,
+        'pesoNubesAltasPct': pesoNubesAltasPct,
+        'inerciaCalzadaHoras': inerciaCalzadaHoras,
+        'inerciaEstructuraHoras': inerciaEstructuraHoras,
+        'gananciaSolarMaxC': gananciaSolarMaxC,
         'margenPuntoEscarcha': margenPuntoEscarcha,
         'umbralHrSaturacion': umbralHrSaturacion,
         'horasLluviaPrevia': horasLluviaPrevia,
@@ -94,6 +114,15 @@ class ConfiguracionVialidad {
           (json['vientoFrenoRadiativoKmh'] as num?)?.toDouble() ?? 16.0,
       nubesFrenoRadiativoPct:
           (json['nubesFrenoRadiativoPct'] as num?)?.toInt() ?? 70,
+      pesoNubesBajasPct: (json['pesoNubesBajasPct'] as num?)?.toInt() ?? 100,
+      pesoNubesMediasPct: (json['pesoNubesMediasPct'] as num?)?.toInt() ?? 55,
+      pesoNubesAltasPct: (json['pesoNubesAltasPct'] as num?)?.toInt() ?? 20,
+      inerciaCalzadaHoras:
+          (json['inerciaCalzadaHoras'] as num?)?.toDouble() ?? 3.5,
+      inerciaEstructuraHoras:
+          (json['inerciaEstructuraHoras'] as num?)?.toDouble() ?? 1.2,
+      gananciaSolarMaxC:
+          (json['gananciaSolarMaxC'] as num?)?.toDouble() ?? 7.0,
       margenPuntoEscarcha:
           (json['margenPuntoEscarcha'] as num?)?.toDouble() ?? 0.3,
       umbralHrSaturacion: (json['umbralHrSaturacion'] as num?)?.toInt() ?? 95,
@@ -338,6 +367,9 @@ class PrediccionPunto {
   final double puntoRocioMin;
   final double puntoEscarchaMin;
   final int nubosidadBajaMin;
+  final int nubosidadMediaMin;
+  final int nubosidadAltaMin;
+  final int nubosidadEfectivaMin;
   final double vientoMedioMin;
   final double rachaVientoMin;
   final String descripcionMeteoro;
@@ -378,6 +410,9 @@ class PrediccionPunto {
     required this.puntoRocioMin,
     required this.puntoEscarchaMin,
     required this.nubosidadBajaMin,
+    this.nubosidadMediaMin = 0,
+    this.nubosidadAltaMin = 0,
+    int? nubosidadEfectivaMin,
     required this.vientoMedioMin,
     required this.rachaVientoMin,
     required this.descripcionMeteoro,
@@ -401,7 +436,7 @@ class PrediccionPunto {
     this.lluviaNocturnaAcumuladaMm = 0.0,
     this.inicioRiesgoTexto,
     this.datosHorarios = const [],
-  });
+  }) : nubosidadEfectivaMin = nubosidadEfectivaMin ?? nubosidadBajaMin;
 
   bool get tieneFenomenosCriticos =>
       rangoNieve != null ||
@@ -428,6 +463,9 @@ class PrediccionPunto {
         'puntoRocioMin': puntoRocioMin,
         'puntoEscarchaMin': puntoEscarchaMin,
         'nubosidadBajaMin': nubosidadBajaMin,
+        'nubosidadMediaMin': nubosidadMediaMin,
+        'nubosidadAltaMin': nubosidadAltaMin,
+        'nubosidadEfectivaMin': nubosidadEfectivaMin,
         'vientoMedioMin': vientoMedioMin,
         'rachaVientoMin': rachaVientoMin,
         'descripcionMeteoro': descripcionMeteoro,
@@ -464,6 +502,7 @@ class PrediccionPunto {
     final tMinAire = (json['tempMinMadrugada'] as num?)?.toDouble() ?? 0.0;
     final hMinAire = (json['horaFechaMin'] ?? '').toString();
     final pRocio = (json['puntoRocioMin'] as num?)?.toDouble() ?? 0.0;
+    final nBaja = (json['nubosidadBajaMin'] as num?)?.toInt() ?? 0;
 
     return PrediccionPunto(
       punto: PuntoRuta.fromJson(json['punto'] as Map<String, dynamic>),
@@ -474,7 +513,11 @@ class PrediccionPunto {
       humedadRelativaMin: (json['humedadRelativaMin'] as num?)?.toInt() ?? 0,
       puntoRocioMin: pRocio,
       puntoEscarchaMin: (json['puntoEscarchaMin'] as num?)?.toDouble() ?? pRocio,
-      nubosidadBajaMin: (json['nubosidadBajaMin'] as num?)?.toInt() ?? 0,
+      nubosidadBajaMin: nBaja,
+      nubosidadMediaMin: (json['nubosidadMediaMin'] as num?)?.toInt() ?? 0,
+      nubosidadAltaMin: (json['nubosidadAltaMin'] as num?)?.toInt() ?? 0,
+      nubosidadEfectivaMin:
+          (json['nubosidadEfectivaMin'] as num?)?.toInt() ?? nBaja,
       vientoMedioMin: (json['vientoMedioMin'] as num?)?.toDouble() ?? 0.0,
       rachaVientoMin: (json['rachaVientoMin'] as num?)?.toDouble() ?? 0.0,
       descripcionMeteoro: (json['descripcionMeteoro'] ?? '').toString(),
