@@ -126,52 +126,145 @@ class ServicioClima {
     return (272.62 * lnE) / denom;
   }
 
-  /// Estima la temperatura superficial del pavimento (Tfirme) a partir de Taire,
-  /// tipología del emplazamiento, nubosidad baja y viento sostenido.
-  static double _calcularTempFirme({
-    required double tempAire,
-    required int nubosidadBajaPct,
-    required double vientoMedioKmh,
+  /// Nubosidad Efectiva Radiativa (%) combinando nubes bajas, medias y altas
+  /// con solapamiento físico para evitar superar 100 % cuando coexisten varias capas.
+  static double _calcularNubosidadEfectiva({
+    required int nubesBajas,
+    required int nubesMedias,
+    required int nubesAltas,
+    required ConfiguracionVialidad config,
+  }) {
+    final double wBaja = (config.pesoNubesBajasPct.clamp(0, 100)) / 100.0;
+    final double wMedia = (config.pesoNubesMediasPct.clamp(0, 100)) / 100.0;
+    final double wAlta = (config.pesoNubesAltasPct.clamp(0, 100)) / 100.0;
+
+    final double aporteBajo = (nubesBajas.clamp(0, 100)) * wBaja;
+    final double huecoSuperior = (1.0 - (aporteBajo / 100.0)).clamp(0.0, 1.0);
+    final double aporteSup =
+        (nubesMedias.clamp(0, 100)) * wMedia + (nubesAltas.clamp(0, 100)) * wAlta;
+
+    return (aporteBajo + huecoSuperior * aporteSup).clamp(0.0, 100.0);
+  }
+
+  /// Integra cronológicamente la serie completa de Tfirme (con past_days=1 incluye
+  /// siempre desde antes del amanecer de la mañana previa aunque se consulte por la tarde):
+  /// - Recarga solar diurna (shortwave_radiation), anulada en puntos con Umbría.
+  /// - Enfriamiento radiativo nocturno frenado por viento y Nubosidad Efectiva (3 pisos).
+  /// - Acumulación progresiva de aire frío en Vaguadas en horas nocturnas de calma.
+  /// - Filtro recursivo de Inercia Térmica (tau distinto para Calzada normal vs. Estructura).
+  static List<double> _simularSerieTempFirme({
+    required List<double> tempsAire,
+    required List<int> nubesBajas,
+    required List<int> nubesMedias,
+    required List<int> nubesAltas,
+    required List<double> vientosMedios,
+    required List<double> radiacionSolar,
     required PuntoRuta punto,
     required ConfiguracionVialidad config,
   }) {
-    // 1. Caída potencial máxima según sustrato y etiquetas combinables
-    double caidaPotencial =
-        punto.esEstructura ? config.caidaMaxEstructura : config.caidaMaxCalzada;
-    if (punto.esVaguada) caidaPotencial += config.suplementoVaguada;
-    if (punto.esUmbria) caidaPotencial += config.suplementoUmbria;
-    if (caidaPotencial > config.topeCaidaAcumulada) {
-      caidaPotencial = config.topeCaidaAcumulada;
-    }
+    final int n = tempsAire.length;
+    if (n == 0) return [];
 
-    // 2. Atenuación radiativa por viento medio y nubosidad baja
-    final double umbralViento =
-        config.vientoFrenoRadiativoKmh <= 0 ? 1.0 : config.vientoFrenoRadiativoKmh;
-    final double factorViento =
-        (1.0 - (vientoMedioKmh / umbralViento)).clamp(0.0, 1.0);
+    final double tau = punto.esEstructura
+        ? math.max(0.25, config.inerciaEstructuraHoras)
+        : math.max(0.25, config.inerciaCalzadaHoras);
+    // Paso horario dt = 1 h -> factor de respuesta exponencial exacto
+    final double alpha = (1.0 - math.exp(-1.0 / tau)).clamp(0.05, 1.0);
 
+    final double umbralViento = config.vientoFrenoRadiativoKmh <= 0
+        ? 1.0
+        : config.vientoFrenoRadiativoKmh;
     final double umbralNubes = config.nubesFrenoRadiativoPct <= 0
         ? 1.0
         : config.nubesFrenoRadiativoPct.toDouble();
-    final double factorNubes =
-        (1.0 - (nubosidadBajaPct / umbralNubes)).clamp(0.0, 1.0);
 
-    double factorRadiativo = factorViento * factorNubes;
+    final List<double> serieFirme = List<double>.filled(n, 0.0);
+    double cargaVaguada = 0.0; // 0.0 .. 1.0 (piscina fría progresiva en fondo de valle)
+    double tFirmePrev = tempsAire.first;
 
-    // En estructuras aéreas (convección por ambas caras) y umbrías persiste un diferencial mínimo
-    double pisoResidual = 0.0;
-    if (punto.esEstructura) pisoResidual = 0.25;
-    if (punto.esUmbria && pisoResidual < 0.20) pisoResidual = 0.20;
+    for (int i = 0; i < n; i++) {
+      final double tAire = tempsAire[i];
+      final double vMedio = vientosMedios[i];
+      final double swRad = radiacionSolar[i]; // W/m² (onda corta global)
 
-    if (factorRadiativo < pisoResidual) {
-      factorRadiativo = pisoResidual;
+      final double nubEf = _calcularNubosidadEfectiva(
+        nubesBajas: nubesBajas[i],
+        nubesMedias: nubesMedias[i],
+        nubesAltas: nubesAltas[i],
+        config: config,
+      );
+
+      final double factorViento =
+          (1.0 - (vMedio / umbralViento)).clamp(0.0, 1.0);
+      final double factorNubes =
+          (1.0 - (nubEf / umbralNubes)).clamp(0.0, 1.0);
+      double factorRadiativo = factorViento * factorNubes;
+
+      double pisoResidual = 0.0;
+      if (punto.esEstructura) pisoResidual = 0.25;
+      if (punto.esUmbria && pisoResidual < 0.20) pisoResidual = 0.20;
+      if (factorRadiativo < pisoResidual) {
+        factorRadiativo = pisoResidual;
+      }
+
+      // Dinámica de embolsamiento frío en vaguadas: se gesta en horas sin sol y con calma (~3 h),
+      // y se barre rápidamente si entra viento o insolación diurna.
+      if (punto.esVaguada) {
+        final bool nocheEnCalma = swRad < 15.0 && factorViento > 0.25;
+        if (nocheEnCalma) {
+          cargaVaguada =
+              (cargaVaguada + 0.35 * factorRadiativo).clamp(0.0, 1.0);
+        } else {
+          final double purga = swRad >= 50.0 ? 0.60 : 0.45;
+          cargaVaguada = (cargaVaguada - purga).clamp(0.0, 1.0);
+        }
+      }
+
+      // Caída radiativa potencial instantánea
+      double caidaPotencial = punto.esEstructura
+          ? config.caidaMaxEstructura
+          : config.caidaMaxCalzada;
+      if (punto.esVaguada) {
+        caidaPotencial += config.suplementoVaguada * cargaVaguada;
+      }
+      if (punto.esUmbria) {
+        caidaPotencial += config.suplementoUmbria;
+      }
+      if (caidaPotencial > config.topeCaidaAcumulada) {
+        caidaPotencial = config.topeCaidaAcumulada;
+      }
+
+      final double enfriamientoOndasLargas = caidaPotencial * factorRadiativo;
+
+      // Recarga solar diurna desde el amanecer (anulada en umbrías; atenuada por convección de viento)
+      double calentamientoSolar = 0.0;
+      if (!punto.esUmbria && swRad > 5.0 && config.gananciaSolarMaxC > 0.0) {
+        final double atenConvectiva = 1.0 / (1.0 + (vMedio / 25.0));
+        final double factorTablero = punto.esEstructura ? 0.80 : 1.0;
+        calentamientoSolar = config.gananciaSolarMaxC *
+            (swRad / 1000.0).clamp(0.0, 1.15) *
+            atenConvectiva *
+            factorTablero;
+      }
+
+      // Temperatura superficial de equilibrio instantáneo hacia la que tiende el asfalto
+      final double tEquilibrio =
+          tAire + calentamientoSolar - enfriamientoOndasLargas;
+
+      if (i == 0) {
+        tFirmePrev = tEquilibrio;
+      } else {
+        tFirmePrev = tFirmePrev + alpha * (tEquilibrio - tFirmePrev);
+      }
+      serieFirme[i] = tFirmePrev;
     }
 
-    return tempAire - (caidaPotencial * factorRadiativo);
+    return serieFirme;
   }
 
   /// Consulta todas las ubicaciones en una sola petición HTTP a Open-Meteo
-  /// incluyendo past_days=1, nubosidad baja y viento medio sostenido.
+  /// incluyendo past_days=1 (garantiza ciclo completo desde el amanecer previo),
+  /// nubosidad en 3 capas (low, mid, high), radiación solar y viento sostenido.
   static Future<List<PrediccionPunto>> obtenerPrediccionesPuntos(
     List<PuntoRuta> puntos,
     ConfiguracionVialidad config,
@@ -185,7 +278,7 @@ class ServicioClima {
       'https://api.open-meteo.com/v1/forecast'
       '?latitude=$lats'
       '&longitude=$lons'
-      '&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,precipitation,rain,snowfall,weather_code,cloud_cover_low,wind_speed_10m,wind_gusts_10m'
+      '&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,precipitation,rain,snowfall,weather_code,cloud_cover_low,cloud_cover_mid,cloud_cover_high,shortwave_radiation,wind_speed_10m,wind_gusts_10m'
       '&timezone=auto'
       '&past_days=1'
       '&forecast_days=3',
@@ -198,12 +291,10 @@ class ServicioClima {
       throw Exception(
         'Tiempo de espera agotado: el servidor de Open-Meteo no responde (posible saturación).',
       );
-    } on SocketException {
-      throw Exception(
-        'Sin conexión a internet comprobada o red bloqueada.',
-      );
     } catch (e) {
-      throw Exception('Error de red al consultar Open-Meteo: $e');
+      throw Exception(
+        'Sin conexión a internet o error de red al consultar Open-Meteo: $e',
+      );
     }
 
     if (respuesta.statusCode == 429) {
@@ -277,10 +368,22 @@ class ServicioClima {
     final codigos = (hourly['weather_code'] as List<dynamic>)
         .map((e) => (e as num?)?.toInt() ?? 0)
         .toList();
-    final nubesRaw = hourly['cloud_cover_low'] as List<dynamic>?;
-    final nubesBajas = nubesRaw != null
-        ? nubesRaw.map((e) => (e as num?)?.toInt() ?? 0).toList()
+    final nubesBajasRaw = hourly['cloud_cover_low'] as List<dynamic>?;
+    final nubesBajas = nubesBajasRaw != null
+        ? nubesBajasRaw.map((e) => (e as num?)?.toInt() ?? 0).toList()
         : List<int>.filled(tiempos.length, 0);
+    final nubesMediasRaw = hourly['cloud_cover_mid'] as List<dynamic>?;
+    final nubesMedias = nubesMediasRaw != null
+        ? nubesMediasRaw.map((e) => (e as num?)?.toInt() ?? 0).toList()
+        : List<int>.filled(tiempos.length, 0);
+    final nubesAltasRaw = hourly['cloud_cover_high'] as List<dynamic>?;
+    final nubesAltas = nubesAltasRaw != null
+        ? nubesAltasRaw.map((e) => (e as num?)?.toInt() ?? 0).toList()
+        : List<int>.filled(tiempos.length, 0);
+    final radSolarRaw = hourly['shortwave_radiation'] as List<dynamic>?;
+    final radiacionSolar = radSolarRaw != null
+        ? radSolarRaw.map((e) => (e as num?)?.toDouble() ?? 0.0).toList()
+        : List<double>.filled(tiempos.length, 0.0);
     final vientosMediosRaw = hourly['wind_speed_10m'] as List<dynamic>?;
     final vientosMedios = vientosMediosRaw != null
         ? vientosMediosRaw.map((e) => (e as num?)?.toDouble() ?? 0.0).toList()
@@ -288,6 +391,27 @@ class ServicioClima {
     final rachas = (hourly['wind_gusts_10m'] as List<dynamic>)
         .map((e) => (e as num?)?.toDouble() ?? 0.0)
         .toList();
+
+    // Pre-integramos toda la curva térmica continua (desde el día previo, cubriendo amanecer y recarga solar)
+    final List<double> serieTempFirme = _simularSerieTempFirme(
+      tempsAire: tempsAire,
+      nubesBajas: nubesBajas,
+      nubesMedias: nubesMedias,
+      nubesAltas: nubesAltas,
+      vientosMedios: vientosMedios,
+      radiacionSolar: radiacionSolar,
+      punto: punto,
+      config: config,
+    );
+    final List<int> serieNubEfectiva = List<int>.generate(
+      tiempos.length,
+      (idx) => _calcularNubosidadEfectiva(
+        nubesBajas: nubesBajas[idx],
+        nubesMedias: nubesMedias[idx],
+        nubesAltas: nubesAltas[idx],
+        config: config,
+      ).round(),
+    );
 
     // 1. Determinar ventana nocturna (si se consulta de madrugada antes de horaFin, toma la noche en curso)
     final ahora = DateTime.now();
@@ -421,17 +545,8 @@ class ServicioClima {
         final rain = lluvias[i];
         final snow = nieves[i];
         final cod = codigos[i];
-        final nubes = nubesBajas[i];
-        final vMedio = vientosMedios[i];
         final sev = _severidadMeteoro(cod, snow);
-
-        final tFirme = _calcularTempFirme(
-          tempAire: tAire,
-          nubosidadBajaPct: nubes,
-          vientoMedioKmh: vMedio,
-          punto: punto,
-          config: config,
-        );
+        final tFirme = serieTempFirme[i];
         final tEscarcha = _calcularPuntoEscarcha(dew);
 
         final bool firmeMojadoNocturno =
@@ -650,6 +765,9 @@ class ServicioClima {
       puntoEscarchaMin:
           double.parse(puntoEscarchaEnMinFirme.toStringAsFixed(1)),
       nubosidadBajaMin: nubesBajas[iFirme],
+      nubosidadMediaMin: nubesMedias[iFirme],
+      nubosidadAltaMin: nubesAltas[iFirme],
+      nubosidadEfectivaMin: serieNubEfectiva[iFirme],
       vientoMedioMin: double.parse(vientosMedios[iFirme].toStringAsFixed(1)),
       rachaVientoMin: rachas[iFirme],
       descripcionMeteoro: _describirCodigoWmo(codigos[iFirme]),
